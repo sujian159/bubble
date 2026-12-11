@@ -1,4 +1,4 @@
-﻿# 冒泡 Bubble · 独立版安装
+# 冒泡 Bubble · 独立版安装
 # 双击同目录「安装.cmd」即可
 
 $ErrorActionPreference = "Stop"
@@ -12,7 +12,7 @@ $oldDataDir = Join-Path $env:LOCALAPPDATA "InfoAlert"
 
 function Say($t) { Write-Host $t -ForegroundColor Cyan }
 
-Say "== 冒泡 Bubble 1.0.0 安装 =="
+Say "== 冒泡 Bubble 1.1.0 安装 =="
 
 if (-not (Test-Path -LiteralPath (Join-Path $payload "冒泡.exe"))) {
     Write-Host "安装包不完整：找不到 payload\冒泡.exe" -ForegroundColor Red
@@ -54,6 +54,7 @@ if (-not (Test-Path -LiteralPath $cfgPath)) {
   "screen": "primary",
   "wechat_hotkey": "Ctrl+Alt+W",
   "qq_hotkey": "Ctrl+Alt+Z",
+  "wecom_hotkey": "",
   "toast_watch": true
 }
 "@
@@ -67,7 +68,7 @@ $sc = $shell.CreateShortcut($startMenu)
 $sc.TargetPath = $exe
 $sc.WorkingDirectory = $appDir
 $sc.IconLocation = "$exe,0"
-$sc.Description = "冒泡 Bubble · 微信/QQ 消息提醒"
+$sc.Description = "冒泡 Bubble · 微信/企业微信/QQ 消息提醒"
 $sc.Save()
 $desktop = [Environment]::GetFolderPath("Desktop")
 $lnk = $shell.CreateShortcut((Join-Path $desktop "冒泡.lnk"))
