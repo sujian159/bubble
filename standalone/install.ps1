@@ -54,7 +54,7 @@ if (-not (Test-Path -LiteralPath $cfgPath)) {
   "screen": "primary",
   "wechat_hotkey": "Ctrl+Alt+W",
   "qq_hotkey": "Ctrl+Alt+Z",
-  "wecom_hotkey": "",
+  "wecom_hotkey": "Ctrl+O",
   "toast_watch": true
 }
 "@

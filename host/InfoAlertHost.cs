@@ -131,7 +131,7 @@ namespace InfoAlert
         public bool Http = true;
         public string WechatHotkey = "Ctrl+Alt+W"; // 微信「显示/隐藏窗口」快捷键；留空表示不用快捷键
         public string QqHotkey = "Ctrl+Alt+Z";     // QQ「热键 → 呼出QQ」快捷键；留空表示不用快捷键
-        public string WecomHotkey = "";            // 企业微信没有自带全局快捷键，默认留空 = 直接点托盘图标
+        public string WecomHotkey = "Ctrl+O";       // 企业微信默认用 Ctrl+O 打开/隐藏主面板
         public bool ToastWatch = true;             // 监听 Windows 系统通知（QQ 收在托盘时只有这条路能收到）
 
         public static string Dir
@@ -2692,7 +2692,7 @@ while ($true) {
             tWecomHotkey = HotkeyCard(card2, "企业微信唤醒键",
                 "必须跟企业微信快捷键设置中「新窗口打开当前聊天」保持一致",
                 "点框后按组合键；留空=只点托盘图标",
-                c.WecomHotkey, "", "企业微信");
+                c.WecomHotkey, "Ctrl+O", "企业微信");
 
             Card card3 = NewCard(p, 312, 124);
             tQqHotkey = HotkeyCard(card3, "QQ 唤醒键",
