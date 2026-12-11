@@ -133,7 +133,7 @@ namespace InfoAlert
         public string QqHotkey = "Ctrl+Alt+Z";     // QQ「热键 → 呼出QQ」快捷键；留空表示不用快捷键
         public string WecomHotkey = "Ctrl+O";       // 企业微信默认用 Ctrl+O 打开/隐藏主面板
         public string FeishuHotkey = "Ctrl+Shift+W"; // 飞书默认 Ctrl+Shift+W 唤出主窗口
-        public string DingtalkHotkey = "";          // 钉钉没找到稳定的默认全局键，默认只点托盘图标
+        public string DingtalkHotkey = "Ctrl+Alt+Shift+W"; // 钉钉默认 Ctrl+Alt+Shift+W（钉钉里要先把「激活窗口」设成这个组合）
         public bool ToastWatch = true;             // 监听 Windows 系统通知（QQ 收在托盘时只有这条路能收到）
 
         public static string Dir
@@ -2724,9 +2724,9 @@ while ($true) {
 
             Card card4 = NewCard(p, 346, 94);
             tDingtalkHotkey = HotkeyCard(card4, "钉钉唤醒键",
-                "必须跟钉钉快捷键设置中「激活窗口」保持一致",
+                "必须跟钉钉快捷键设置中「激活窗口」保持一致（钉钉可能需要自行去钉钉设置中设置激活窗口快捷键）",
                 "点框后按组合键；留空=只点托盘图标",
-                c.DingtalkHotkey, "", "钉钉");
+                c.DingtalkHotkey, "Ctrl+Alt+Shift+W", "钉钉");
 
             Card card5 = NewCard(p, 446, 94);
             tQqHotkey = HotkeyCard(card5, "QQ 唤醒键",
@@ -2862,11 +2862,28 @@ while ($true) {
             int yHint = tiny ? 74 : (small ? 80 : 96);
 
             Label tp = new Label();
-            tp.Text = tip;
             tp.Font = new Font("Microsoft YaHei UI", 8.25f);
+            tp.Text = tip;
             tp.ForeColor = Color.FromArgb(198, 112, 26);
-            tp.Bounds = new Rectangle(18, yTip, 424, 18);
             tp.BackColor = Color.Transparent;
+
+            // 提示语太长（比如钉钉那句带括号补充的）就折成两行，代价是省掉下面那行灰色小字
+            bool twoLine = System.Windows.Forms.TextRenderer.MeasureText(tip, tp.Font).Width > 420;
+            bool noHint = false;
+            if (twoLine)
+            {
+                int cut = tip.IndexOf('（');
+                if (cut <= 0) cut = tip.Length / 2;
+                tp.Text = tip.Substring(0, cut) + "\n" + tip.Substring(cut);
+                tp.Bounds = new Rectangle(18, yTip - 2, 424, 36);
+                yTitle += 14;
+                yPill += 14;
+                noHint = true;
+            }
+            else
+            {
+                tp.Bounds = new Rectangle(18, yTip, 424, 18);
+            }
             card.Controls.Add(tp);
 
             card.Controls.Add(RowTitle(title, 18, yTitle));
@@ -2906,13 +2923,16 @@ while ($true) {
             dft.Click += delegate { box.Text = def; };
             card.Controls.Add(dft);
 
-            Label h = new Label();
-            h.Text = hint;
-            h.Font = new Font("Microsoft YaHei UI", 8.25f);
-            h.ForeColor = TxSub;
-            h.Bounds = new Rectangle(18, yHint, 400, 18);
-            h.BackColor = Color.Transparent;
-            card.Controls.Add(h);
+            if (!noHint)
+            {
+                Label h = new Label();
+                h.Text = hint;
+                h.Font = new Font("Microsoft YaHei UI", 8.25f);
+                h.ForeColor = TxSub;
+                h.Bounds = new Rectangle(18, yHint, 400, 18);
+                h.BackColor = Color.Transparent;
+                card.Controls.Add(h);
+            }
 
             return box;
         }

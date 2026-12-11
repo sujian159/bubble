@@ -56,7 +56,7 @@ if (-not (Test-Path -LiteralPath $cfgPath)) {
   "qq_hotkey": "Ctrl+Alt+Z",
   "wecom_hotkey": "Ctrl+O",
   "feishu_hotkey": "Ctrl+Shift+W",
-  "dingtalk_hotkey": "",
+  "dingtalk_hotkey": "Ctrl+Alt+Shift+W",
   "toast_watch": true
 }
 "@
