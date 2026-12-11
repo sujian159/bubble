@@ -2690,8 +2690,8 @@ while ($true) {
 
             Card card2 = NewCard(p, 180, 124);
             tWecomHotkey = HotkeyCard(card2, "企业微信唤醒键",
-                "企业微信没有自带全局快捷键，这里一般留空",
-                "留空=直接点托盘图标唤醒，更稳",
+                "必须跟企业微信快捷键设置中「打开/隐藏主面板」保持一致",
+                "点框后按组合键；留空=只点托盘图标",
                 c.WecomHotkey, "", "企业微信");
 
             Card card3 = NewCard(p, 312, 124);
