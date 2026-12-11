@@ -1,0 +1,33 @@
+# 构建产物
+dist/
+bin/
+obj/
+*.exe
+*.pdb
+*.zip
+
+# 大素材（只保留成品图标）
+assets/*2048*.png
+assets/bubble-*.png
+assets/glass-a.png
+assets/glass-b.png
+assets/app-src.png
+
+# 岛仔插件时代的历史文件
+plugin/
+catalog.json
+catalog.json.published.json
+.daozai-test-market.lock
+
+# 系统
+Thumbs.db
+desktop.ini
+# 历史遗留
+installer/
+assets/logo/
+assets/*.bak*
+*.bak*
+assets/bubble*.png
+assets/app-1024.png
+assets/app-old.ico
+assets/logo-1024.png

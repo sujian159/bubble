@@ -1,0 +1,72 @@
+# 冒泡 Bubble
+
+微信 / QQ 来消息时，屏幕右上角「冒个泡」——弹一张 macOS 风格的卡片，点一下就把窗口叫出来。
+
+一个 Windows 托盘常驻的小程序，单文件 C# WinForms，不需要额外运行库，解压即用。
+
+> 本 APP 借鉴了岛仔，纯自己做的玩的，不喜勿喷，谢谢！！！
+
+## 它能做什么
+
+- **微信 / QQ 新消息 → 右上角卡片**：从右侧滑入，圆角 + 阴影，最多叠 3 张，自动消失
+- **点卡片直接唤起窗口**：不用在任务栏里翻，点一下就跳到对应聊天窗口
+- **亮暗跟随系统**，浅色 / 深色都好看
+- **托盘常驻**，右键有设置：宽度、停留秒数、同时显示张数、边距、静音、开机自启、本地调试端口
+- **快捷键唤起**：默认 `Ctrl+Alt+W` 叫微信、`Ctrl+Alt+Z` 叫 QQ，可自定义
+- **本地调试接口**：`http://127.0.0.1:8757`，可以 `/demo` 弹一张演示卡片看效果
+
+只监听微信和 QQ。企业微信、飞书、钉钉目前没在用，暂时不做。
+
+## 怎么装
+
+1. 下载 `冒泡-1.0.0.zip` 并解压
+2. 双击 `安装.cmd`，脚本会装到 `%LOCALAPPDATA%\Programs\冒泡`，建好桌面和开始菜单快捷方式，并加开机自启
+3. 装完托盘里就有「冒泡」图标，双击 exe 或点托盘菜单「设置…」可以调参数
+4. 不想要了，双击 `卸载.cmd`（配置会保留在 `%LOCALAPPDATA%\冒泡`，想彻底清干净手动删掉即可）
+
+## 从源码编译
+
+只依赖 .NET Framework 4.x 自带的 `csc.exe`，不需要 Visual Studio：
+
+```powershell
+C:\Windows\Microsoft.NET\Framework64\v4.0.30319\csc.exe `
+  /nologo /target:winexe /out:冒泡.exe /win32icon:assets\app.ico `
+  /r:System.dll /r:System.Core.dll /r:System.Drawing.dll /r:System.Windows.Forms.dll /r:System.Web.Extensions.dll `
+  /r:"C:\Windows\Microsoft.NET\Framework64\v4.0.30319\WPF\UIAutomationClient.dll" `
+  /r:"C:\Windows\Microsoft.NET\Framework64\v4.0.30319\WPF\UIAutomationTypes.dll" `
+  /r:"C:\Windows\Microsoft.NET\Framework64\v4.0.30319\WPF\WindowsBase.dll" `
+  host\InfoAlertHost.cs
+```
+
+图标用 `tools\MakeIcon.cs` 生成多尺寸 ico：`MakeIcon.exe <源png> <输出ico> <输出png1024>`
+
+## 目录
+
+| 路径 | 说明 |
+| --- | --- |
+| `host\InfoAlertHost.cs` | 全部逻辑：托盘、卡片绘制、消息检测、设置窗口 |
+| `standalone\` | 安装包内容：`安装.cmd`、`卸载.cmd`、`install.ps1`、`uninstall.ps1`、`使用说明.txt` |
+| `assets\` | 应用图标（ico + 1024 png） |
+| `tools\` | 图标转换、窗口探测等小工具 |
+
+## 它是怎么知道来消息的
+
+没有做任何 hook 注入，走的是公开路径：
+
+1. 任务栏闪动（`HSHELL_FLASH`）—— 微信/QQ 有新消息时任务栏按钮会闪
+2. Windows 通知监听（`UserNotificationListener`）兜底
+3. QQ 小弹窗出现时辅助判定
+
+拿到事件后按进程名对上微信 / QQ，再决定是否弹卡片、点卡片时唤起哪个窗口。
+
+本地接口只监听 `127.0.0.1`，不往任何地方发数据。
+
+## 已知限制
+
+- 只支持微信（`Weixin` / `WeChat`）和 QQ（`QQ` / `QQNT`）
+- 需要 .NET Framework 4.x（Win10/11 自带）
+- 部分独占全屏的游戏里卡片不会显示
+
+## 许可
+
+MIT
