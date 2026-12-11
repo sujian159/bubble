@@ -2706,7 +2706,7 @@ while ($true) {
 
             Card card3 = NewCard(p, 260, 104);
             tFeishuHotkey = HotkeyCard(card3, "飞书唤醒键",
-                "必须跟飞书快捷键设置里的组合键保持一致（默认 Ctrl+Shift+W）",
+                "必须跟飞书快捷键设置中「显示/隐藏飞书」保持一致",
                 "点框后按组合键；留空=只点托盘图标",
                 c.FeishuHotkey, "Ctrl+Shift+W", "飞书");
 
