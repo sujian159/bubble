@@ -19,7 +19,7 @@
 
 ## 怎么装
 
-1. 下载 `冒泡-1.0.0.zip` 并解压
+1. 到 [Releases](https://github.com/sujian159/bubble/releases/latest) 下载 `bubble-1.0.0.zip` 并解压
 2. 双击 `安装.cmd`，脚本会装到 `%LOCALAPPDATA%\Programs\冒泡`，建好桌面和开始菜单快捷方式，并加开机自启
 3. 装完托盘里就有「冒泡」图标，双击 exe 或点托盘菜单「设置…」可以调参数
 4. 不想要了，双击 `卸载.cmd`（配置会保留在 `%LOCALAPPDATA%\冒泡`，想彻底清干净手动删掉即可）
