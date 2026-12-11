@@ -133,6 +133,7 @@ namespace InfoAlert
         public string QqHotkey = "Ctrl+Alt+Z";     // QQ「热键 → 呼出QQ」快捷键；留空表示不用快捷键
         public string WecomHotkey = "Ctrl+O";       // 企业微信默认用 Ctrl+O 打开/隐藏主面板
         public string FeishuHotkey = "Ctrl+Shift+W"; // 飞书默认 Ctrl+Shift+W 唤出主窗口
+        public string DingtalkHotkey = "";          // 钉钉没找到稳定的默认全局键，默认只点托盘图标
         public bool ToastWatch = true;             // 监听 Windows 系统通知（QQ 收在托盘时只有这条路能收到）
 
         public static string Dir
@@ -180,6 +181,8 @@ namespace InfoAlert
                         if (wk != null) c.WecomHotkey = wk;
                         string fk = Js.Get(d, "feishu_hotkey");
                         if (fk != null) c.FeishuHotkey = fk;
+                        string dk = Js.Get(d, "dingtalk_hotkey");
+                        if (dk != null) c.DingtalkHotkey = dk;
                     }
                     else
                     {
@@ -217,6 +220,7 @@ namespace InfoAlert
                     + "  \"qq_hotkey\": " + Js.Str(QqHotkey ?? "") + ",\n"
                     + "  \"wecom_hotkey\": " + Js.Str(WecomHotkey ?? "") + ",\n"
                     + "  \"feishu_hotkey\": " + Js.Str(FeishuHotkey ?? "") + ",\n"
+                    + "  \"dingtalk_hotkey\": " + Js.Str(DingtalkHotkey ?? "") + ",\n"
                     + "  \"toast_watch\": " + (ToastWatch ? "true" : "false") + "\n"
                     + "}\n";
                 File.WriteAllText(ConfigPath, json, new UTF8Encoding(false));
@@ -288,6 +292,7 @@ namespace InfoAlert
             Meta("wechat",   "微信",     "#07C160", "Weixin", "WeChat"),
             Meta("wecom",    "企业微信", "#0082EF", "WXWork", "WXWorkApp", "WeWork", "wxwork"),
             Meta("feishu",   "飞书",     "#3370FF", "Feishu", "Lark", "LarkShell"),
+            Meta("dingtalk", "钉钉",     "#0089FF", "DingTalk", "Dingtalk", "DingDing"),
             Meta("qq",       "QQ",       "#12B7F5", "QQ", "QQNT")
         };
 
@@ -307,6 +312,7 @@ namespace InfoAlert
             // 顺序要紧：「企业微信」里也含「微信」两个字，先认企业微信
             if (s.Contains("wxwork") || s.Contains("wework") || s.Contains("wecom") || s.Contains("企业微信")) return Find("WXWork");
             if (s.Contains("feishu") || s.Contains("lark") || s.Contains("飞书")) return Find("Feishu");
+            if (s.Contains("dingtalk") || s.Contains("dingding") || s.Contains("钉钉")) return Find("DingTalk");
             if (s.Contains("wechat") || s.Contains("weixin") || s.Contains("微信")) return Find("Weixin");
             return null;
         }
@@ -1503,6 +1509,7 @@ public static void Activate(AlertItem item, IntPtr hwnd, string exe)
             if (appKey == "wechat") return !string.IsNullOrEmpty(c.WechatHotkey);
             if (appKey == "wecom") return !string.IsNullOrEmpty(c.WecomHotkey);
             if (appKey == "feishu") return !string.IsNullOrEmpty(c.FeishuHotkey);
+            if (appKey == "dingtalk") return !string.IsNullOrEmpty(c.DingtalkHotkey);
             if (appKey == "qq") return !string.IsNullOrEmpty(c.QqHotkey);
             return false;
         }
@@ -1515,6 +1522,7 @@ public static void Activate(AlertItem item, IntPtr hwnd, string exe)
             if (appKey == "wechat") hk = c.WechatHotkey;
             else if (appKey == "wecom") hk = c.WecomHotkey;
             else if (appKey == "feishu") hk = c.FeishuHotkey;
+            else if (appKey == "dingtalk") hk = c.DingtalkHotkey;
             else if (appKey == "qq") hk = c.QqHotkey;
             if (string.IsNullOrEmpty(hk)) return;
             try
@@ -1533,12 +1541,14 @@ public static void Activate(AlertItem item, IntPtr hwnd, string exe)
                 case "wechat": return "微信";
                 case "wecom": return "企业微信";
                 case "feishu": return "飞书";
+                case "dingtalk": return "钉钉";
                 case "qq": return "QQ";
             }
             string p = "";
             try { if (!string.IsNullOrEmpty(exe)) p = Path.GetFileNameWithoutExtension(exe); } catch { }
             if (p.Equals("WXWork", StringComparison.OrdinalIgnoreCase) || p.Equals("WeWork", StringComparison.OrdinalIgnoreCase)) return "企业微信";
             if (p.Equals("Feishu", StringComparison.OrdinalIgnoreCase) || p.Equals("Lark", StringComparison.OrdinalIgnoreCase)) return "飞书";
+            if (p.Equals("DingTalk", StringComparison.OrdinalIgnoreCase) || p.Equals("DingDing", StringComparison.OrdinalIgnoreCase)) return "钉钉";
             if (p.Equals("Weixin", StringComparison.OrdinalIgnoreCase) || p.Equals("WeChat", StringComparison.OrdinalIgnoreCase)) return "微信";
             if (p.Equals("QQ", StringComparison.OrdinalIgnoreCase) || p.Equals("QQNT", StringComparison.OrdinalIgnoreCase)) return "QQ";
             if (item != null && !string.IsNullOrEmpty(item.AppName)) return item.AppName.Trim();
@@ -1721,7 +1731,7 @@ public static void Activate(AlertItem item, IntPtr hwnd, string exe)
                 if (meta == null) return;
                 long now = Clock.Ms;
                 long last;
-                long win = (meta.Key == "qq" || meta.Key == "wecom" || meta.Key == "feishu") ? 10000 : 5000;
+                long win = (meta.Key == "qq" || meta.Key == "wecom" || meta.Key == "feishu" || meta.Key == "dingtalk") ? 10000 : 5000;
                 if (lastFire.TryGetValue(meta.Key, out last) && now - last < win) return;
                 lastFire[meta.Key] = now;
 
@@ -1849,7 +1859,7 @@ public static void Activate(AlertItem item, IntPtr hwnd, string exe)
             long last;
             // 按应用（而不是进程名）去重：同一条消息可能既闪任务栏、又弹系统通知，只能出一张卡
             // QQ 的卡片可能由"弹卡片"和"卡片点开后唤出窗口"先后触发，窗口放宽到 10 秒
-            long win = (meta.Key == "qq" || meta.Key == "wecom" || meta.Key == "feishu") ? 10000 : 5000;
+            long win = (meta.Key == "qq" || meta.Key == "wecom" || meta.Key == "feishu" || meta.Key == "dingtalk") ? 10000 : 5000;
             if (lastFire.TryGetValue(meta.Key, out last) && now - last < win) return;
             lastFire[meta.Key] = now;
 
@@ -1887,7 +1897,7 @@ public static void Activate(AlertItem item, IntPtr hwnd, string exe)
         {
             if (string.IsNullOrEmpty(title)) return "";
             string t = title.Trim();
-            string[] suffixes = new string[] { " - 企业微信", " - WXWork", " - 飞书", " - Feishu", " - 微信", " - WeChat", " - QQ", "企业微信", "WXWork", "飞书", "Feishu", "微信", "WeChat" };
+            string[] suffixes = new string[] { " - 企业微信", " - WXWork", " - 飞书", " - Feishu", " - 钉钉", " - DingTalk", " - 微信", " - WeChat", " - QQ", "企业微信", "WXWork", "飞书", "Feishu", "钉钉", "DingTalk", "微信", "WeChat" };
             for (int i = 0; i < suffixes.Length; i++)
             {
                 string s = suffixes[i];
@@ -2495,7 +2505,7 @@ while ($true) {
         private Stepper nWidth, nSeconds, nMax, nMargin;
         private ToggleSwitch cMuted, cSender, cStart, cHttp;
         private ToggleSwitch cCursor;
-        private TextBox tHotkey, tQqHotkey, tWecomHotkey, tFeishuHotkey;
+        private TextBox tHotkey, tQqHotkey, tWecomHotkey, tFeishuHotkey, tDingtalkHotkey;
         private Panel[] pages;
         private NavItem[] navs;
 
@@ -2512,7 +2522,7 @@ while ($true) {
             MaximizeBox = false;
             MinimizeBox = false;
             StartPosition = FormStartPosition.CenterScreen;
-            ClientSize = new Size(660, 540);
+            ClientSize = new Size(660, 600);
             BackColor = PgBg;
             AutoScaleMode = AutoScaleMode.None;
             Font = new Font("Microsoft YaHei UI", 9f);
@@ -2528,14 +2538,14 @@ while ($true) {
             pages[3] = BuildAbout();
             for (int i = 0; i < pages.Length; i++)
             {
-                pages[i].Bounds = new Rectangle(164, 0, 496, 489);
+                pages[i].Bounds = new Rectangle(164, 0, 496, 549);
                 pages[i].BackColor = PgBg;
                 pages[i].Visible = false;
                 Controls.Add(pages[i]);
             }
 
             Panel foot = new Panel();
-            foot.Bounds = new Rectangle(164, 489, 496, 51);
+            foot.Bounds = new Rectangle(164, 549, 496, 51);
             foot.BackColor = PgBg;
             Controls.Add(foot);
 
@@ -2565,7 +2575,7 @@ while ($true) {
         private void BuildSidebar()
         {
             Panel side = new Panel();
-            side.Bounds = new Rectangle(0, 0, 164, 540);
+            side.Bounds = new Rectangle(0, 0, 164, 600);
             side.BackColor = Color.FromArgb(237, 237, 241);
             Controls.Add(side);
 
@@ -2616,10 +2626,10 @@ while ($true) {
             }
 
             Label ver = new Label();
-            ver.Text = "v1.2.0";
+            ver.Text = "v1.3.0";
             ver.Font = new Font("Microsoft YaHei UI", 7.5f);
             ver.ForeColor = Color.FromArgb(165, 165, 172);
-            ver.Bounds = new Rectangle(16, 512, 100, 16);
+            ver.Bounds = new Rectangle(16, 572, 100, 16);
             ver.BackColor = Color.Transparent;
             side.Controls.Add(ver);
         }
@@ -2651,7 +2661,7 @@ while ($true) {
             Card card2 = NewCard(p, 272, 76);
             cHttp = ToggleRow(card2, "本地调试端口 127.0.0.1:8757", "接口调试 / 演示卡片用", 8, c.Http);
 
-            p.Controls.Add(SectionLabel("只监听微信、企业微信、飞书和 QQ，其它程序不会弹卡片。", 20, 368));
+            p.Controls.Add(SectionLabel("只监听微信、企业微信、飞书、钉钉和 QQ，其它程序不会弹卡片。", 20, 368));
 
             return p;
         }
@@ -2691,27 +2701,35 @@ while ($true) {
         private Panel BuildHotkeys(Config c)
         {
             Panel p = NewPage("唤醒");
+            // 五家应用一屏放不下，页面允许纵向滚动（滚轮 / 右侧滚动条）
 
-            Card card1 = NewCard(p, 40, 104);
+
+            Card card1 = NewCard(p, 46, 94);
             tHotkey = HotkeyCard(card1, "微信唤醒键",
                 "必须跟微信快捷键设置中「显示/隐藏窗口」保持一致",
                 "点框后按组合键；留空=不启用快捷键",
                 c.WechatHotkey, "Ctrl+Alt+W", "微信");
 
-            Card card2 = NewCard(p, 150, 104);
+            Card card2 = NewCard(p, 146, 94);
             tWecomHotkey = HotkeyCard(card2, "企业微信唤醒键",
                 "必须跟企业微信快捷键设置中「新窗口打开当前聊天」保持一致",
                 "点框后按组合键；留空=只点托盘图标",
                 c.WecomHotkey, "Ctrl+O", "企业微信");
 
-            Card card3 = NewCard(p, 260, 104);
+            Card card3 = NewCard(p, 246, 94);
             tFeishuHotkey = HotkeyCard(card3, "飞书唤醒键",
                 "必须跟飞书快捷键设置中「显示/隐藏飞书」保持一致",
                 "点框后按组合键；留空=只点托盘图标",
                 c.FeishuHotkey, "Ctrl+Shift+W", "飞书");
 
-            Card card4 = NewCard(p, 370, 104);
-            tQqHotkey = HotkeyCard(card4, "QQ 唤醒键",
+            Card card4 = NewCard(p, 346, 94);
+            tDingtalkHotkey = HotkeyCard(card4, "钉钉唤醒键",
+                "必须跟钉钉快捷键设置中「激活窗口」保持一致",
+                "点框后按组合键；留空=只点托盘图标",
+                c.DingtalkHotkey, "", "钉钉");
+
+            Card card5 = NewCard(p, 446, 94);
+            tQqHotkey = HotkeyCard(card5, "QQ 唤醒键",
                 "必须跟 QQ 快捷键设置中「打开最新未读消息窗口」保持一致",
                 "点框后按组合键；留空=只点托盘图标",
                 c.QqHotkey, "Ctrl+Alt+Z", "QQ");
@@ -2725,9 +2743,9 @@ while ($true) {
             Panel p = NewPage("关于");
 
             Card card = NewCard(p, 54, 186);
-            card.Controls.Add(RowTitle("冒泡 1.2.0", 18, 16));
+            card.Controls.Add(RowTitle("冒泡 1.3.0", 18, 16));
 
-            Label d = RowDesc("微信、企业微信、飞书、QQ 来消息时，右上角弹一张卡，点一下就把窗口叫出来。像钉钉这个软件，我现在没用，暂时不做。（本APP借鉴了岛仔，纯自己做的玩的，不喜勿喷，谢谢！！！）", 18, 42);
+            Label d = RowDesc("微信、企业微信、飞书、钉钉、QQ 来消息时，右上角弹一张卡，点一下就把窗口叫出来。（本APP借鉴了岛仔，纯自己做的玩的，不喜勿喷，谢谢！！！）", 18, 42);
             d.Width = 420;
             d.Height = 84;
             card.Controls.Add(d);
@@ -2835,12 +2853,13 @@ while ($true) {
 
         private TextBox HotkeyCard(Card card, string title, string tip, string hint, string val, string def, string tag)
         {
-            // 卡片矮的时候（唤醒页四个应用并排）把内部行距收紧，不然会顶出卡片
+            // 卡片矮的时候（唤醒页多个应用并排）把内部行距收紧，不然会顶出卡片
             bool small = card.Height < 120;
-            int yTip = small ? 8 : 12;
-            int yTitle = small ? 28 : 36;
-            int yPill = small ? 48 : 60;
-            int yHint = small ? 80 : 96;
+            bool tiny = card.Height < 100;
+            int yTip = tiny ? 6 : (small ? 8 : 12);
+            int yTitle = tiny ? 26 : (small ? 28 : 36);
+            int yPill = tiny ? 46 : (small ? 48 : 60);
+            int yHint = tiny ? 74 : (small ? 80 : 96);
 
             Label tp = new Label();
             tp.Text = tip;
@@ -3679,10 +3698,10 @@ while ($true) {
             });
             menu.Items.Add("清空历史", null, delegate { Post(delegate { Store.Clear(); }); });
             menu.Items.Add(new ToolStripSeparator());
-            menu.Items.Add("关于 冒泡 1.2.0", null, delegate
+            menu.Items.Add("关于 冒泡 1.3.0", null, delegate
             {
                 MessageBox.Show(
-                    "冒泡 1.2.0\n\n右上角 macOS 风格卡片通知，支持微信、企业微信、飞书、QQ。\n配置目录：" + Config.Dir,
+                    "冒泡 1.3.0\n\n右上角 macOS 风格卡片通知，支持微信、企业微信、飞书、钉钉、QQ。\n配置目录：" + Config.Dir,
                     "冒泡", MessageBoxButtons.OK, MessageBoxIcon.Information);
             });
             menu.Items.Add("退出", null, delegate
