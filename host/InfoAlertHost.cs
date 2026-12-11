@@ -135,6 +135,11 @@ namespace InfoAlert
         public string FeishuHotkey = "Ctrl+Shift+W"; // 飞书默认 Ctrl+Shift+W 唤出主窗口
         public string DingtalkHotkey = "Ctrl+Alt+Shift+W"; // 钉钉默认 Ctrl+Alt+Shift+W（钉钉里要先把「激活窗口」设成这个组合）
         public bool ToastWatch = true;             // 监听 Windows 系统通知（QQ 收在托盘时只有这条路能收到）
+        public bool DockOn = true;                 // 底部 Dock 栏：只显示正在运行的那几家 IM
+        public int DockSize = 48;                  // Dock 图标边长
+        public bool DockAutoHide = false;          // 鼠标移开自动收起
+        public bool DockAuto = true;               // 打开的应用自动进 Dock，关掉窗口就消失
+        public List<string> DockPins = new List<string>(); // 用户拖进 Dock 的 exe（顺序即显示顺序）
 
         public static string Dir
         {
@@ -171,6 +176,20 @@ namespace InfoAlert
                         c.ShowSender = Js.GetBool(d, "show_sender", c.ShowSender);
                         c.Http = Js.GetBool(d, "http", c.Http);
                         c.ToastWatch = Js.GetBool(d, "toast_watch", c.ToastWatch);
+                        c.DockOn = Js.GetBool(d, "dock_on", c.DockOn);
+                        c.DockSize = (int)Js.GetNum(d, "dock_size", c.DockSize);
+                        c.DockAutoHide = Js.GetBool(d, "dock_autohide", c.DockAutoHide);
+                        c.DockAuto = Js.GetBool(d, "dock_auto", c.DockAuto);
+                        string pins = Js.Get(d, "dock_pins");
+                        if (pins != null && pins.Length > 0)
+                        {
+                            string[] arr = pins.Split(new char[] { '\n' }, StringSplitOptions.RemoveEmptyEntries);
+                            for (int i = 0; i < arr.Length; i++)
+                            {
+                                string one = arr[i].Trim();
+                                if (one.Length > 0 && !c.DockPins.Contains(one)) c.DockPins.Add(one);
+                            }
+                        }
                         string scr = Js.Get(d, "screen");
                         if (scr == "cursor") c.Screen = "cursor";
                         string hk = Js.Get(d, "wechat_hotkey");
@@ -221,7 +240,12 @@ namespace InfoAlert
                     + "  \"wecom_hotkey\": " + Js.Str(WecomHotkey ?? "") + ",\n"
                     + "  \"feishu_hotkey\": " + Js.Str(FeishuHotkey ?? "") + ",\n"
                     + "  \"dingtalk_hotkey\": " + Js.Str(DingtalkHotkey ?? "") + ",\n"
-                    + "  \"toast_watch\": " + (ToastWatch ? "true" : "false") + "\n"
+                    + "  \"toast_watch\": " + (ToastWatch ? "true" : "false") + ",\n"
+                    + "  \"dock_on\": " + (DockOn ? "true" : "false") + ",\n"
+                    + "  \"dock_size\": " + DockSize + ",\n"
+                    + "  \"dock_autohide\": " + (DockAutoHide ? "true" : "false") + ",\n"
+                    + "  \"dock_auto\": " + (DockAuto ? "true" : "false") + ",\n"
+                    + "  \"dock_pins\": " + Js.Str(string.Join("\n", DockPins.ToArray())) + "\n"
                     + "}\n";
                 File.WriteAllText(ConfigPath, json, new UTF8Encoding(false));
             }
@@ -350,9 +374,26 @@ namespace InfoAlert
         [DllImport("user32.dll")] public static extern int GetWindowTextLength(IntPtr hWnd);
         [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern int GetWindowText(IntPtr hWnd, StringBuilder text, int count);
         [DllImport("user32.dll")] public static extern bool IsWindow(IntPtr hWnd);
+        [DllImport("shell32.dll", CharSet = CharSet.Unicode)] public static extern void DragAcceptFiles(IntPtr hWnd, bool accept);
+        [DllImport("shell32.dll", CharSet = CharSet.Unicode)] public static extern uint DragQueryFile(IntPtr hDrop, uint index, IntPtr buf, uint cch);
+        [DllImport("shell32.dll", CharSet = CharSet.Unicode)] public static extern uint DragQueryFile(IntPtr hDrop, uint index, StringBuilder buf, uint cch);
+        [DllImport("shell32.dll")] public static extern void DragFinish(IntPtr hDrop);
         [DllImport("user32.dll")] public static extern bool IsWindowVisible(IntPtr hWnd);
         [DllImport("user32.dll")] public static extern bool IsIconic(IntPtr hWnd);
         [DllImport("user32.dll")] public static extern bool BringWindowToTop(IntPtr hWnd);
+        [DllImport("user32.dll")] public static extern void keybd_event(byte bVk, byte bScan, uint dwFlags, UIntPtr dwExtraInfo);
+
+        // 回收站空不空（决定用哪张图标）
+        [StructLayout(LayoutKind.Sequential)]
+        public struct SHQUERYRBINFO { public int cbSize; public long i64Size; public long i64NumItems; }
+
+        [DllImport("shell32.dll", CharSet = CharSet.Unicode)]
+        public static extern int SHQueryRecycleBin(string pszRootPath, ref SHQUERYRBINFO pSHQueryRBInfo);
+
+        // 清空回收站；SHERB_ 那几个标志位决定要不要确认框 / 进度条 / 声音
+        [DllImport("shell32.dll", CharSet = CharSet.Unicode)]
+        public static extern int SHEmptyRecycleBin(IntPtr hwnd, string pszRootPath, uint dwFlags);
+
         [DllImport("user32.dll")] public static extern bool ShowWindow(IntPtr hWnd, int cmd);
         // 关键：异步版不做跨进程同步等待，避免和别的程序互相等消息把界面线程锁死
         [DllImport("user32.dll")] public static extern bool ShowWindowAsync(IntPtr hWnd, int cmd);
@@ -478,6 +519,51 @@ namespace InfoAlert
         [StructLayout(LayoutKind.Sequential)]
         public struct RECT { public int Left, Top, Right, Bottom; }
 
+        // 按标题找一个资源管理器窗口（此电脑 / 回收站）。不看前台：点 Dock 的瞬间前台会被 Dock 自己抢走
+        public static IntPtr FindExplorerWindow(string keyword)
+        {
+            IntPtr found = IntPtr.Zero;
+            EnumWindows(delegate(IntPtr h, IntPtr l)
+            {
+                if (!IsWindowVisible(h)) return true;
+                StringBuilder cn = new StringBuilder(256);
+                GetClassName(h, cn, 256);
+                if (cn.ToString() != "CabinetWClass") return true;
+                StringBuilder tt = new StringBuilder(256);
+                GetWindowText(h, tt, 256);
+                if (tt.ToString().IndexOf(keyword, StringComparison.Ordinal) < 0) return true;
+                found = h;
+                return false;
+            }, IntPtr.Zero);
+            return found;
+        }
+
+        // 开始菜单是不是正开着。光看类名不够：TextInputHost、设置这些也是 Windows.UI.Core.CoreWindow，
+        // 必须核进程名，只有 StartMenuExperienceHost 的那扇才是开始菜单
+        public static bool StartMenuOpen()
+        {
+            bool found = false;
+            EnumWindows(delegate(IntPtr h, IntPtr l)
+            {
+                if (!IsWindowVisible(h)) return true;
+                StringBuilder sb = new StringBuilder(256);
+                GetClassName(h, sb, 256);
+                if (sb.ToString() != "Windows.UI.Core.CoreWindow") return true;
+                RECT rc;
+                if (!GetWindowRect(h, out rc)) return true;
+                if (rc.Right - rc.Left < 260 || rc.Bottom - rc.Top < 260) return true;
+                uint pid;
+                GetWindowThreadProcessId(h, out pid);
+                if (pid == 0) return true;
+                string pn = "";
+                try { pn = Process.GetProcessById((int)pid).ProcessName; } catch { return true; }
+                if (!string.Equals(pn, "StartMenuExperienceHost", StringComparison.OrdinalIgnoreCase)) return true;
+                found = true;
+                return false;
+            }, IntPtr.Zero);
+            return found;
+        }
+
         [StructLayout(LayoutKind.Sequential)]
         public struct MONITORINFO
         {
@@ -516,6 +602,76 @@ namespace InfoAlert
         }
     }
 
+    // ─────────────────────── 系统特殊项的大图标 ───────────────────────
+    // IShellItemImageFactory 一条接口就能拿到 256 的图标（SHGetFileInfo 只给 32，放大会糊）
+    [StructLayout(LayoutKind.Sequential)]
+    public struct SIZEL { public int cx, cy; }
+
+    [ComImport, Guid("bcc18b79-ba16-442f-80c4-8a59c30c463b"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+    public interface IShellItemImageFactory { void GetImage(SIZEL size, uint flags, out IntPtr phbm); }
+
+    public static class ShellBigIcon
+    {
+        [StructLayout(LayoutKind.Sequential)]
+        private struct BITMAP { public int bmType, bmWidth, bmHeight, bmWidthBytes; public short bmPlanes, bmBitsPixel; public IntPtr bmBits; }
+
+        [StructLayout(LayoutKind.Sequential)]
+        private struct BITMAPINFOHEADER { public int biSize, biWidth, biHeight; public short biPlanes, biBitCount; public int biCompression, biSizeImage, biXPelsPerMeter, biYPelsPerMeter, biClrUsed, biClrImportant; }
+
+        [StructLayout(LayoutKind.Sequential)]
+        private struct BITMAPINFO { public BITMAPINFOHEADER bmiHeader; public int c0, c1, c2; }
+
+        [DllImport("shell32.dll", CharSet = CharSet.Unicode, PreserveSig = false)]
+        private static extern void SHCreateItemFromParsingName(string path, IntPtr pbc,
+            [MarshalAs(UnmanagedType.LPStruct)] Guid riid, [MarshalAs(UnmanagedType.Interface)] out object ppv);
+
+        [DllImport("gdi32.dll")] private static extern int GetObject(IntPtr h, int c, ref BITMAP b);
+        [DllImport("gdi32.dll")] private static extern IntPtr CreateCompatibleDC(IntPtr h);
+        [DllImport("gdi32.dll")] private static extern bool DeleteObject(IntPtr h);
+        [DllImport("gdi32.dll")] private static extern bool DeleteDC(IntPtr hdc);
+        [DllImport("gdi32.dll")] private static extern int GetDIBits(IntPtr hdc, IntPtr hbm, uint start, uint lines, byte[] bits, ref BITMAPINFO bmi, uint usage);
+
+        // px 给 256；拿不到就返回 null，调用方退回文字图标
+        public static Bitmap Get(string shellPath, int px)
+        {
+            object o;
+            SHCreateItemFromParsingName(shellPath, IntPtr.Zero,
+                new Guid("bcc18b79-ba16-442f-80c4-8a59c30c463b"), out o);
+            IShellItemImageFactory f = (IShellItemImageFactory)o;
+            IntPtr hbm;
+            SIZEL s = new SIZEL();
+            s.cx = px; s.cy = px;
+            f.GetImage(s, 0x4 | 0x1, out hbm);   // ICONONLY | BIGGERSIZEOK
+            if (hbm == IntPtr.Zero) return null;
+            try
+            {
+                BITMAP bm = new BITMAP();
+                GetObject(hbm, Marshal.SizeOf(typeof(BITMAP)), ref bm);
+                if (bm.bmWidth <= 0 || bm.bmHeight <= 0) return null;
+
+                BITMAPINFO bmi = new BITMAPINFO();
+                bmi.bmiHeader.biSize = Marshal.SizeOf(typeof(BITMAPINFOHEADER));
+                bmi.bmiHeader.biWidth = bm.bmWidth;
+                bmi.bmiHeader.biHeight = -bm.bmHeight;   // 负数 = 自上而下
+                bmi.bmiHeader.biPlanes = 1;
+                bmi.bmiHeader.biBitCount = 32;
+
+                byte[] buf = new byte[bm.bmWidth * bm.bmHeight * 4];
+                IntPtr dc = CreateCompatibleDC(IntPtr.Zero);
+                GetDIBits(dc, hbm, 0, (uint)bm.bmHeight, buf, ref bmi, 0);
+                DeleteDC(dc);
+
+                Bitmap outp = new Bitmap(bm.bmWidth, bm.bmHeight, PixelFormat.Format32bppArgb);
+                BitmapData bd = outp.LockBits(new Rectangle(0, 0, bm.bmWidth, bm.bmHeight),
+                    ImageLockMode.WriteOnly, PixelFormat.Format32bppArgb);
+                Marshal.Copy(buf, 0, bd.Scan0, buf.Length);
+                outp.UnlockBits(bd);
+                return outp;
+            }
+            finally { DeleteObject(hbm); }
+        }
+    }
+
     // ─────────────────────────── 应用图标 ───────────────────────────
     // 优先用程序目录 icons\<appkey>.png 的自定义图标，没有再从 exe 里提取
     public static class AppIcons
@@ -535,6 +691,27 @@ namespace InfoAlert
         {
             string key = (appKey ?? "") + "|" + (exe ?? "") + "|" + size + "|" + radius;
             if (cache.ContainsKey(key)) return cache[key];
+
+            // 系统项（开始 / 此电脑 / 回收站）不挂 exe，图标自己出
+            if (!string.IsNullOrEmpty(appKey) && appKey.StartsWith("sp:", StringComparison.Ordinal))
+            {
+                Image sp = null;
+                try
+                {
+                    if (appKey == "sp:start") sp = Prep(StartGlyph(size * 2), size, radius);
+                    else
+                    {
+                        string shellPath = appKey.StartsWith("sp:computer", StringComparison.Ordinal)
+                            ? "::{20D04FE0-3AEA-1069-A2D8-08002B30309D}"   // 此电脑
+                            : "::{645FF040-5081-101B-9F08-00AA002F954E}";  // 回收站（空/满跟着系统走）
+                        Bitmap b = ShellBigIcon.Get(shellPath, 256);
+                        if (b != null) { sp = PrepSpecial(b, size); }
+                    }
+                }
+                catch { sp = null; }
+                cache[key] = sp;
+                return sp;
+            }
 
             Image img = null;
             try
@@ -557,10 +734,7 @@ namespace InfoAlert
                 try
                 {
                     if (!string.IsNullOrEmpty(exe) && File.Exists(exe))
-                    {
-                        Icon ico = Icon.ExtractAssociatedIcon(exe);
-                        if (ico != null) img = ico.ToBitmap();
-                    }
+                        img = LoadHighResIcon(exe);
                 }
                 catch { }
             }
@@ -574,6 +748,149 @@ namespace InfoAlert
 
             cache[key] = img;
             return img;
+        }
+
+        // Dock 在 2 倍画布上画，48px 的图标实际要 96px 源图。
+        // 以前用 Icon.ExtractAssociatedIcon 只能拿到 32px，放大三四倍必然发糊；
+        // 这里直接从 exe 的图标资源里抠最大的一张（新版程序普遍带 256px）。
+        private static Bitmap LoadHighResIcon(string exe)
+        {
+            IntPtr[] hs = new IntPtr[1];
+            IntPtr[] ids = new IntPtr[1];
+            uint n = 0;
+            try { n = PrivateExtractIcons(exe, 0, 256, 256, hs, ids, 1, 0); }
+            catch { n = 0; }
+            if (n > 0 && hs[0] != IntPtr.Zero)
+            {
+                try
+                {
+                    using (Icon ico = Icon.FromHandle(hs[0]))
+                    {
+                        Bitmap b = ico.ToBitmap();
+                        if (b != null && b.Width >= 48) return b;
+                        if (b != null) b.Dispose();
+                    }
+                }
+                catch { }
+                finally { try { DestroyIcon(hs[0]); } catch { } }
+            }
+
+            // 退路：exe 里没有像样的图标资源时，还是用 .NET 自带的那张（32px）
+            try
+            {
+                Icon fb = Icon.ExtractAssociatedIcon(exe);
+                return fb == null ? null : fb.ToBitmap();
+            }
+            catch { return null; }
+        }
+
+        [DllImport("user32.dll", CharSet = CharSet.Auto)]
+        private static extern uint PrivateExtractIcons(string file, int index, int cx, int cy, IntPtr[] hIcon, IntPtr[] pIconId, uint nIcons, uint flags);
+
+        [DllImport("user32.dll")]
+        private static extern bool DestroyIcon(IntPtr hIcon);
+
+        // 系统图标自带大片留白（此电脑、回收站），直接放进格子会比别家小一圈：
+        // 先裁掉四周透明边，再按 94% 居中缩放；这类「物体图标」不切圆角，切了会削掉机身
+        private static Bitmap PrepSpecial(Bitmap src, int size)
+        {
+            Bitmap trimmed = src;
+            try { trimmed = TrimTransparent(src); }
+            catch { trimmed = src; }
+
+            Bitmap outp = new Bitmap(size, size, PixelFormat.Format32bppPArgb);
+            using (Graphics g = Graphics.FromImage(outp))
+            {
+                g.CompositingMode = CompositingMode.SourceCopy;
+                g.CompositingQuality = CompositingQuality.HighQuality;
+                g.InterpolationMode = InterpolationMode.HighQualityBicubic;
+                g.PixelOffsetMode = PixelOffsetMode.HighQuality;
+                int pad = (int)Math.Round(size * 0.03);
+                using (ImageAttributes ia = new ImageAttributes())
+                {
+                    ia.SetWrapMode(WrapMode.TileFlipXY);
+                    g.DrawImage(trimmed, new Rectangle(pad, pad, size - pad * 2, size - pad * 2),
+                        0, 0, trimmed.Width, trimmed.Height, GraphicsUnit.Pixel, ia);
+                }
+            }
+            if (trimmed != null && !object.ReferenceEquals(trimmed, src)) trimmed.Dispose();
+            return outp;
+        }
+
+        // 裁掉四周透明像素，再补成正方形（保持长宽比、居中）
+        private static Bitmap TrimTransparent(Bitmap src)
+        {
+            int w = src.Width, h = src.Height;
+            BitmapData bd = src.LockBits(new Rectangle(0, 0, w, h), ImageLockMode.ReadOnly, PixelFormat.Format32bppArgb);
+            int stride = bd.Stride;
+            byte[] buf = new byte[stride * h];
+            Marshal.Copy(bd.Scan0, buf, 0, buf.Length);
+            src.UnlockBits(bd);
+
+            int minX = w, minY = h, maxX = -1, maxY = -1;
+            for (int y = 0; y < h; y++)
+            {
+                int row = y * stride;
+                for (int x = 0; x < w; x++)
+                {
+                    if (buf[row + x * 4 + 3] > 10)
+                    {
+                        if (x < minX) minX = x;
+                        if (x > maxX) maxX = x;
+                        if (y < minY) minY = y;
+                        if (y > maxY) maxY = y;
+                    }
+                }
+            }
+            if (maxX < 0 || maxY < 0) return src;
+
+            Rectangle crop = Rectangle.FromLTRB(minX, minY, maxX + 1, maxY + 1);
+            int side = Math.Max(crop.Width, crop.Height);
+            Bitmap outp = new Bitmap(side, side, PixelFormat.Format32bppArgb);
+            using (Graphics g = Graphics.FromImage(outp))
+            {
+                g.InterpolationMode = InterpolationMode.HighQualityBicubic;
+                g.PixelOffsetMode = PixelOffsetMode.HighQuality;
+                g.DrawImage(src, new Rectangle((side - crop.Width) / 2, (side - crop.Height) / 2, crop.Width, crop.Height),
+                    crop.X, crop.Y, crop.Width, crop.Height, GraphicsUnit.Pixel);
+            }
+            return outp;
+        }
+
+        // 开始键的图标：Windows 那四个蓝方块，自己画比找位图干净
+        private static Bitmap StartGlyph(int size)
+        {
+            Bitmap b = new Bitmap(size, size, PixelFormat.Format32bppPArgb);
+            using (Graphics g = Graphics.FromImage(b))
+            {
+                g.SmoothingMode = SmoothingMode.AntiAlias;
+                g.Clear(Color.Transparent);
+                float pad = size * 0.14f;
+                float cell = (size - pad * 3f) / 2f;
+                float rad = cell * 0.18f;
+                using (SolidBrush br = new SolidBrush(Color.FromArgb(255, 0, 120, 212)))
+                {
+                    for (int i = 0; i < 4; i++)
+                    {
+                        float x = pad + (i % 2) * (cell + pad);
+                        float y = pad + (i / 2) * (cell + pad);
+                        using (GraphicsPath gp = RoundF(x, y, cell, cell, rad)) g.FillPath(br, gp);
+                    }
+                }
+            }
+            return b;
+        }
+
+        private static GraphicsPath RoundF(float x, float y, float w, float h, float r)
+        {
+            GraphicsPath p = new GraphicsPath();
+            float d = r * 2f;
+            p.AddArc(x, y, d, d, 180, 90);
+            p.AddArc(x + w - d, y, d, d, 270, 90);
+            p.AddArc(x + w - d, y + h - d, d, d, 0, 90);
+            p.AddArc(x, y + h - d, d, d, 90, 90);
+            p.CloseFigure();
+            return p;
         }
 
         // 分级缩小（每次减半）避免一次性大幅缩放产生锯齿，最后用逐像素解析圆角做 alpha 遮罩
@@ -753,10 +1070,10 @@ namespace InfoAlert
     {
         private AlertItem item;
         private Bitmap canvas;
+        private bool closing;
         private readonly int pad = 22;
         private int cardW, cardH;
         private float alpha;
-        private bool closing;
         private long closingSince;
         private bool hover;
         private long shownAt;
@@ -902,11 +1219,12 @@ namespace InfoAlert
         // 不做动画、直接关窗；定时器先停掉，防止关到一半又被打回来
         public void CloseNow()
         {
-            try { if (tick != null) { tick.Stop(); tick.Dispose(); tick = null; } } catch { }
             closing = true;
+            try { if (tick != null) { tick.Stop(); tick.Dispose(); tick = null; } } catch { }
             animIn = false;
             try { if (!IsDisposed) Close(); } catch { }
         }
+
 
         private void Render()
         {
@@ -1300,7 +1618,7 @@ public static void Activate(AlertItem item, IntPtr hwnd, string exe)
                         {
                             TrayActivator.SendOpenHotkey(appKey);
                             long th = Clock.Ms;
-                            while (Clock.Ms - th < 2500)
+                            while (Clock.Ms - th < 1600)
                             {
                                 visibleHwnd = VisibleWindowOf(appKey, hwnd);
                                 if (visibleHwnd != IntPtr.Zero) { shown = true; how = "快捷键"; break; }
@@ -1331,7 +1649,20 @@ public static void Activate(AlertItem item, IntPtr hwnd, string exe)
                             IntPtr target = visibleHwnd != IntPtr.Zero ? visibleHwnd : hwnd;
                             if (Native.GetForegroundWindow() != target) ForceForeground(target);
                         }
-                        else Native.FlashWindowEx(hwnd);
+                        else if (!string.IsNullOrEmpty(exe) && File.Exists(exe))
+                        {
+                            // 没有自带快捷键、托盘里也唤不出来：直接再启动一次它的 exe。
+                            // 微信/QQ/剪映这类单实例程序会把已有窗口顶到前面，观感就是"点开了"
+                            try
+                            {
+                                Process.Start(exe);
+                                how = "重新启动唤起";
+                                shown = true;
+                                Log.Write("兜底：重新启动 " + exe);
+                            }
+                            catch (Exception ex2) { Log.Write("兜底启动失败：" + ex2.Message); }
+                        }
+                        if (!shown) Native.FlashWindowEx(hwnd);
                         return;
                     }
                     if (!string.IsNullOrEmpty(exe) && File.Exists(exe))
@@ -1599,6 +1930,45 @@ public static void Activate(AlertItem item, IntPtr hwnd, string exe)
             mouse_event(0x0004, 0, 0, 0, UIntPtr.Zero); // 左键抬起
         }
 
+        // 直接让托盘按钮自己 Invoke（等价左键单击），鼠标不用飞过去、托盘也不闪，
+        // 用户看到的就是「窗口自己弹出来了」
+        private static bool InvokeIcon(string name)
+        {
+            if (string.IsNullOrEmpty(name)) return false;
+            foreach (string cls in new string[] { TRAY, ISLAND })
+            {
+                try
+                {
+                    IntPtr h = Native.FindWindow(cls, null);
+                    if (h == IntPtr.Zero) continue;
+                    System.Windows.Automation.AutomationElement root =
+                        System.Windows.Automation.AutomationElement.FromHandle(h);
+                    var bs = root.FindAll(System.Windows.Automation.TreeScope.Descendants,
+                        new System.Windows.Automation.PropertyCondition(
+                            System.Windows.Automation.AutomationElement.ControlTypeProperty,
+                            System.Windows.Automation.ControlType.Button));
+                    foreach (System.Windows.Automation.AutomationElement b in bs)
+                    {
+                        string bn = "";
+                        try { bn = (b.Current.Name ?? "").Trim(); } catch { continue; }
+                        if (bn != name && !bn.StartsWith(name + " ") && !bn.StartsWith(name + ":") && !bn.StartsWith(name + "：")) continue;
+                        object pat = null;
+                        try
+                        {
+                            if (b.TryGetCurrentPattern(System.Windows.Automation.InvokePattern.Pattern, out pat))
+                            {
+                                ((System.Windows.Automation.InvokePattern)pat).Invoke();
+                                return true;
+                            }
+                        }
+                        catch { }
+                    }
+                }
+                catch { }
+            }
+            return false;
+        }
+
         public static bool ClickTrayIcon(string name)
         {
             Native.POINT old;
@@ -1606,8 +1976,13 @@ public static void Activate(AlertItem item, IntPtr hwnd, string exe)
             try
             {
                 Rectangle r;
-                // 1) 图标就在任务栏可见区 → 直接点
-                if (FindIcon(name, out r) && IsInTrayZone(r)) { ClickAt(r); return true; }
+                // 1) 图标就在任务栏可见区 → 先试 Invoke，不行再真的点一下
+                if (FindIcon(name, out r) && IsInTrayZone(r))
+                {
+                    if (InvokeIcon(name)) return true;
+                    ClickAt(r);
+                    return true;
+                }
 
                 // 2) 图标在"隐藏的图标"面板里 → 先展开面板（面板已开着就不用再点箭头）
                 for (int attempt = 0; attempt < 2; attempt++)
@@ -1709,6 +2084,1340 @@ public static void Activate(AlertItem item, IntPtr hwnd, string exe)
             Rectangle tb = TrayBounds();
             if (tb.IsEmpty) return true;
             return r.Y >= tb.Top;
+        }
+    }
+
+    // ─────────────────────────── Dock 栏 ───────────────────────────
+    // 底边居中的毛玻璃长条：默认只列正在运行的那几家 IM，
+    // 用户把 exe / 快捷方式拖进来就变成固定的图标（没在跑也留着，图标压暗）。
+    // 点图标 = 把这个应用的窗口叫出来（复用卡片那套唤起逻辑）；没在跑就直接启动它。
+    public class DockEntry
+    {
+        public AppMeta Meta;
+        public IntPtr Hwnd;     // 这家应用任一个顶层窗口（可能是收在托盘里的隐藏窗口）
+        public string Exe;
+        public string Special;  // 系统项（开始/此电脑/回收站）用 "::start" 这类记号，此时 Exe 为空
+        public bool Visible;    // 有没有窗口已经露出来
+        public bool Running;    // 进程在不在跑
+        public bool Pinned;     // 用户自己拖进来的：没在跑也留在 Dock 上
+        public bool Auto;       // 自动跟来的：窗口一关就从 Dock 上消失，不进 pins
+    }
+
+    public static class DockScan
+    {
+        // Dock 上只有用户自己拖进来的 exe，顺序就是 pins 的顺序（不再自动列正在运行的应用）
+        public static List<DockEntry> Build(List<string> pins, bool autoApps)
+        {
+            List<DockEntry> list = new List<DockEntry>();
+            List<string> seen = new List<string>();
+
+            if (pins != null)
+            {
+                for (int i = 0; i < pins.Count; i++)
+                {
+                    string pin = pins[i];
+                    if (string.IsNullOrEmpty(pin)) continue;
+                    string k = pin.ToLowerInvariant();
+                    if (seen.Contains(k)) continue;
+                    seen.Add(k);
+                    DockEntry e = new DockEntry();
+                    e.Pinned = true;
+                    if (IsSpecial(pin))
+                    {
+                        e.Special = pin;
+                        e.Meta = SpecialMeta(pin);
+                    }
+                    else
+                    {
+                        e.Exe = pin;
+                        e.Meta = CustomMeta(pin);
+                    }
+                    list.Add(e);
+                }
+            }
+
+            // 进程按名字归堆，用来判断固定项是否正在运行
+            Dictionary<string, List<int>> pidsByName = new Dictionary<string, List<int>>(StringComparer.OrdinalIgnoreCase);
+            try
+            {
+                foreach (Process p in Process.GetProcesses())
+                {
+                    try
+                    {
+                        string n = p.ProcessName;
+                        List<int> l;
+                        if (!pidsByName.TryGetValue(n, out l)) { l = new List<int>(); pidsByName[n] = l; }
+                        l.Add(p.Id);
+                    }
+                    catch { }
+                }
+            }
+            catch { }
+
+            // ① 固定项对号入座：按 exe 文件名找进程，再挑窗口
+            for (int i = 0; i < list.Count; i++)
+            {
+                DockEntry e = list[i];
+                string name = Path.GetFileNameWithoutExtension(e.Exe);
+                List<int> pids;
+                if (!string.IsNullOrEmpty(name) && pidsByName.TryGetValue(name, out pids))
+                {
+                    e.Running = true;
+                    PickWindow(e, pids);
+                }
+            }
+
+            // ② 自动模式：把现在开着的应用也挂上来，排在固定项后面
+            if (autoApps) AddRunningApps(list, seen, pidsByName);
+
+            return list;
+        }
+
+        // 「打开的应用」= 有可见主窗口、又不是系统壳的进程。
+        // 顺序用 autoOrder 记住「第一次出现的位置」，新开的排到最后，这样图标不会跟着焦点乱跳。
+        private static List<string> autoOrder = new List<string>();
+        private static Dictionary<int, string> pidExe = new Dictionary<int, string>();
+
+        // 这些进程有窗口也不该进 Dock（桌面、输入法、开始菜单、各种壳）
+        private static readonly string[] ShellProcs = new string[]
+        {
+            "explorer", "冒泡", "豆包", "doubao", "textinputhost", "searchhost", "searchapp",
+            "startmenuexperiencehost", "shellexperiencehost", "applicationframehost",
+            "systemsettings", "lockapp", "dwm", "winlogon", "csrss", "wininit", "services",
+            "lsass", "smss", "sihost", "ctfmon", "runtimebroker", "taskhostw", "widgetservice",
+            "widgets", "msedgewebview2", "conhost", "registry", "memcompression", "dllhost",
+            "wmiprvse", "fontdrvhost", "securityhealthsystray", "textinputhost", "backgroundtaskhost"
+        };
+
+        private static string ProcessExe(int pid)
+        {
+            string exe;
+            if (pidExe.TryGetValue(pid, out exe)) return exe;
+            exe = "";
+            try { exe = Process.GetProcessById(pid).MainModule.FileName; } catch { exe = ""; }
+            if (pidExe.Count > 600) pidExe.Clear();
+            pidExe[pid] = exe;
+            return exe;
+        }
+
+        private static bool IsShellProcess(string exe)
+        {
+            string n = "";
+            try { n = Path.GetFileNameWithoutExtension(exe ?? ""); } catch { }
+            if (string.IsNullOrEmpty(n)) return true;
+            for (int i = 0; i < ShellProcs.Length; i++)
+                if (string.Equals(n, ShellProcs[i], StringComparison.OrdinalIgnoreCase)) return true;
+            return false;
+        }
+
+        // 记住每个自动项的原始 exe 路径（大小写照原样，别写成全小写）
+        private static Dictionary<string, string> autoExePath = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+
+        private static void AddRunningApps(List<DockEntry> list, List<string> seen, Dictionary<string, List<int>> pidsByName)
+        {
+            if (autoOrder.Count > 400) autoOrder.Clear();
+
+            List<string> foundOrder = new List<string>();
+            Dictionary<string, string> exeOf = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+            Dictionary<string, IntPtr> hwndOf = new Dictionary<string, IntPtr>(StringComparer.OrdinalIgnoreCase);
+
+            try
+            {
+                Native.EnumWindows(delegate(IntPtr h, IntPtr l)
+                {
+                    if (!Native.IsWindowVisible(h)) return true;
+                    int ex = Native.GetWindowLong(h, Native.GWL_EXSTYLE);
+                    if ((ex & Native.WS_EX_TOOLWINDOW) != 0) return true;
+                    string title = Native.Title(h);
+                    if (string.IsNullOrEmpty(title)) return true;
+                    string cls = Native.ClassName(h);
+                    if (cls == "Progman" || cls == "WorkerW" || cls == "Shell_TrayWnd"
+                        || cls == "NotifyIconOverflowWindow" || cls == "Windows.UI.Core.CoreWindow") return true;
+                    Native.RECT rc;
+                    if (!Native.GetWindowRect(h, out rc)) return true;
+                    if (rc.Right - rc.Left < 120 || rc.Bottom - rc.Top < 100) return true;
+
+                    uint pid;
+                    Native.GetWindowThreadProcessId(h, out pid);
+                    if (pid == 0) return true;
+                    string exe = ProcessExe((int)pid);
+                    if (string.IsNullOrEmpty(exe) || IsShellProcess(exe)) return true;
+
+                    string key = exe.ToLowerInvariant();
+                    if (hwndOf.ContainsKey(key)) return true;
+                    hwndOf[key] = h;
+                    exeOf[key] = exe;
+                    foundOrder.Add(key);
+                    return true;
+                }, IntPtr.Zero);
+            }
+            catch { }
+
+            // 第一次见到就记进 autoOrder：只有「露过窗口」的应用才配有自动图标
+            for (int i = 0; i < foundOrder.Count; i++)
+            {
+                string fk = foundOrder[i];
+                if (!autoOrder.Contains(fk)) autoOrder.Add(fk);
+                string fx;
+                if (exeOf.TryGetValue(fk, out fx)) autoExePath[fk] = fx;
+            }
+
+            // 要不要留在 Dock 上看的是「进程还在不在」，不看窗口：
+            // 窗口收起（最小化、点叉收进托盘）都还算连着，只有 App 真退出才消失
+            List<string> dead = new List<string>();
+            for (int i = 0; i < autoOrder.Count; i++)
+            {
+                string key = autoOrder[i];
+                string exe;
+                if (!autoExePath.TryGetValue(key, out exe) || string.IsNullOrEmpty(exe)) exe = key;
+
+                string nm = "";
+                try { nm = Path.GetFileNameWithoutExtension(exe); } catch { }
+                bool alive = !string.IsNullOrEmpty(nm) && pidsByName.ContainsKey(nm);
+                if (!alive) { dead.Add(key); continue; }   // 进程没了 = 真的关掉了，从 Dock 上摘掉
+                if (seen.Contains(key)) continue;          // 已经固定在 Dock 上的不重复
+
+                DockEntry e = new DockEntry();
+                e.Exe = exe;
+                e.Auto = true;
+                e.Running = true;
+                IntPtr hw;
+                if (hwndOf.TryGetValue(key, out hw) && hw != IntPtr.Zero) { e.Hwnd = hw; e.Visible = true; }
+                e.Meta = CustomMeta(exe);
+                seen.Add(key);
+                list.Add(e);
+            }
+            for (int i = 0; i < dead.Count; i++) { autoOrder.Remove(dead[i]); autoExePath.Remove(dead[i]); }
+        }
+
+        // 系统项：Dock 上不挂 exe，直接开开始菜单 / 此电脑 / 回收站
+        public const string SPEC_START = "::start";
+        public const string SPEC_COMPUTER = "::computer";
+        public const string SPEC_RECYCLE = "::recyclebin";
+
+        public static bool IsSpecial(string pin)
+        {
+            return !string.IsNullOrEmpty(pin) && pin.StartsWith("::", StringComparison.Ordinal);
+        }
+
+        public static AppMeta SpecialMeta(string pin)
+        {
+            AppMeta m = new AppMeta();
+            m.Color = "#5A84F0";
+            m.Procs = new string[0];
+            string q = (pin ?? "").ToLowerInvariant();
+            if (q == SPEC_START) { m.Key = "sp:start"; m.Name = "开始"; }
+            else if (q == SPEC_COMPUTER) { m.Key = "sp:computer"; m.Name = "此电脑"; }
+            else if (q == SPEC_RECYCLE)
+            {
+                // 回收站空/满两张图不一样，缓存键里带上状态才会跟着刷新
+                m.Key = "sp:recycle:" + (RecycleEmpty() ? "empty" : "full");
+                m.Name = "回收站";
+            }
+            else { m.Key = "sp:unknown"; m.Name = "系统项"; }
+            return m;
+        }
+
+        public static bool RecycleEmpty()
+        {
+            try
+            {
+                Native.SHQUERYRBINFO info = new Native.SHQUERYRBINFO();
+                info.cbSize = Marshal.SizeOf(typeof(Native.SHQUERYRBINFO));
+                int hr = Native.SHQueryRecycleBin(null, ref info);
+                if (hr != 0) return false;
+                return info.i64NumItems <= 0;
+            }
+            catch { return false; }
+        }
+
+        // 自定义应用的展示信息：名字取 exe 文件名，图标后面直接从 exe 里抠
+        public static AppMeta CustomMeta(string exe)
+        {
+            AppMeta m = new AppMeta();
+            m.Key = "custom";
+            m.Name = Path.GetFileNameWithoutExtension(exe ?? "");
+            if (string.IsNullOrEmpty(m.Name)) m.Name = "应用";
+            m.Color = "#5A84F0";
+            m.Procs = new string[0];
+
+            // 拖进来的如果就是微信/QQ/企业微信/飞书/钉钉，记成它们自己的身份：
+            // 点图标才会走「程序自带的打开主窗口快捷键」，窗口自己弹出来；
+            // 否则只能替用户去点右下角托盘，看着就像从缩小栏里翻出来的。
+            string kk = KnownKey(exe);
+            if (kk != "")
+            {
+                m.Key = kk;
+                if (kk == "wechat") { m.Name = "微信"; m.Color = "#07C160"; }
+                else if (kk == "wecom") { m.Name = "企业微信"; m.Color = "#0082EF"; }
+                else if (kk == "feishu") { m.Name = "飞书"; m.Color = "#3370FF"; }
+                else if (kk == "dingtalk") { m.Name = "钉钉"; m.Color = "#0089FF"; }
+                else if (kk == "qq") { m.Name = "QQ"; m.Color = "#12B7F5"; }
+            }
+            return m;
+        }
+
+        // exe 文件名 → 内置那五家的 key；认不出来返回空
+        public static string KnownKey(string exe)
+        {
+            string p = "";
+            try { p = Path.GetFileNameWithoutExtension(exe ?? ""); } catch { }
+            if (string.IsNullOrEmpty(p)) return "";
+            if (p.Equals("Weixin", StringComparison.OrdinalIgnoreCase) || p.Equals("WeChat", StringComparison.OrdinalIgnoreCase)) return "wechat";
+            if (p.Equals("WXWork", StringComparison.OrdinalIgnoreCase) || p.Equals("WXWorkApp", StringComparison.OrdinalIgnoreCase)
+                || p.Equals("WeWork", StringComparison.OrdinalIgnoreCase) || p.Equals("wxwork", StringComparison.OrdinalIgnoreCase)) return "wecom";
+            if (p.Equals("Feishu", StringComparison.OrdinalIgnoreCase) || p.Equals("Lark", StringComparison.OrdinalIgnoreCase)
+                || p.Equals("LarkShell", StringComparison.OrdinalIgnoreCase)) return "feishu";
+            if (p.Equals("DingTalk", StringComparison.OrdinalIgnoreCase) || p.Equals("Dingtalk", StringComparison.OrdinalIgnoreCase)
+                || p.Equals("DingDing", StringComparison.OrdinalIgnoreCase)) return "dingtalk";
+            if (p.Equals("QQ", StringComparison.OrdinalIgnoreCase) || p.Equals("QQNT", StringComparison.OrdinalIgnoreCase)) return "qq";
+            return "";
+        }
+
+        // 给一家应用挑一个窗口：优先「露出来的普通窗口」，没有再留个隐藏句柄给唤起逻辑用
+        private static void PickWindow(DockEntry e, List<int> pids)
+        {
+            try
+            {
+                Native.EnumWindows(delegate(IntPtr h, IntPtr l)
+                {
+                    uint pid;
+                    Native.GetWindowThreadProcessId(h, out pid);
+                    if (!pids.Contains((int)pid)) return true;
+                    string title = Native.Title(h);
+                    if (string.IsNullOrEmpty(title)) return true;
+                    string cls = Native.ClassName(h);
+                    if (cls == "Shell_TrayWnd" || cls == "Progman" || cls == "WorkerW" || cls == "NotifyIconOverflowWindow") return true;
+                    int ex = Native.GetWindowLong(h, Native.GWL_EXSTYLE);
+                    if ((ex & Native.WS_EX_TOOLWINDOW) != 0) return true;
+
+                    bool vis = Native.IsWindowVisible(h);
+                    if (vis)
+                    {
+                        if (!e.Visible) { e.Hwnd = h; e.Visible = true; }
+                    }
+                    else if (e.Hwnd == IntPtr.Zero) e.Hwnd = h;
+                    return true;
+                }, IntPtr.Zero);
+            }
+            catch { }
+        }
+    }
+
+    public class DockForm : Form
+    {
+        private List<DockEntry> entries = new List<DockEntry>();
+        private int size = 48;
+        private int gap = 8;
+        private int padBottom = 12;
+        private int dotBand = 9;
+        private int outer = 18;
+        private int hover = -1;
+        private Bitmap canvas;
+        // 阴影 + 玻璃面板这些很贵的图层只在尺寸/数量/顺序/背景变了时重画，其余帧直接贴上去
+        private Bitmap panelLayer;
+        private string panelSig = "";
+        private int plW = -1, plH = -1, plSize = -1, plVersion = -1;
+        private int backdropVersion = 0;
+        private Bitmap frameBuf;
+        private Bitmap backdrop;
+        private Timer poll, track;
+        private bool autoHide;
+        private int baseY;
+        private ContextMenuStrip menu;
+        private Config cfgRef;
+        private int pressIndex = -1;
+        private int dragIndex = -1;
+        private bool dragMoved;
+        private Point pressPoint;
+        private IntPtr fgAtDown = IntPtr.Zero;   // 按下 Dock 那一瞬间的前台窗口
+        private IntPtr lastForeignFg = IntPtr.Zero;  // 最近一个「不是冒泡自己」的前台窗口
+
+        public DockForm(Config cfg)
+        {
+            size = Math.Max(32, Math.Min(72, cfg.DockSize));
+            autoHide = cfg.DockAutoHide;
+            cfgRef = cfg;
+
+            FormBorderStyle = FormBorderStyle.None;
+            ShowInTaskbar = false;
+            TopMost = true;
+            StartPosition = FormStartPosition.Manual;
+            AutoScaleMode = AutoScaleMode.None;
+            BackColor = Color.Black;
+            Font = new Font("Microsoft YaHei UI", 9f);
+            SetStyle(ControlStyles.Opaque | ControlStyles.UserPaint | ControlStyles.AllPaintingInWmPaint, true);
+
+            menu = new ContextMenuStrip();
+            menu.ShowImageMargin = false;
+
+            // 拖 exe / 快捷方式进来 = 加进 Dock（自己挑的应用，不再限定那五家）
+            AllowDrop = true;
+            DragEnter += delegate(object s, DragEventArgs de)
+            {
+                de.Effect = HasDroppable(de.Data) ? DragDropEffects.Copy : DragDropEffects.None;
+            };
+            DragOver += delegate(object s, DragEventArgs de)
+            {
+                de.Effect = HasDroppable(de.Data) ? DragDropEffects.Copy : DragDropEffects.None;
+            };
+            DragDrop += delegate(object s, DragEventArgs de)
+            {
+                try
+                {
+                    if (de.Data == null || !de.Data.GetDataPresent(DataFormats.FileDrop)) return;
+                    string[] files = (string[])de.Data.GetData(DataFormats.FileDrop);
+                    if (files == null) return;
+                    for (int i = 0; i < files.Length; i++) AddPin(files[i]);
+                }
+                catch (Exception ex) { Log.Write("Dock 拖放失败：" + ex.Message); }
+            };
+
+            RefreshApps();
+            BuildTimers();
+        }
+
+        protected override bool ShowWithoutActivation
+        {
+            get { return true; }
+        }
+
+        protected override void OnHandleCreated(EventArgs e)
+        {
+            base.OnHandleCreated(e);
+            try { Native.DragAcceptFiles(Handle, true); } catch { }
+        }
+
+        // 资源管理器拖文件过来走的是老式 WM_DROPFILES；OLE 那条路在上面 AllowDrop 里
+        protected override void WndProc(ref Message m)
+        {
+            if (m.Msg == 0x0233)   // WM_DROPFILES
+            {
+                try
+                {
+                    IntPtr hDrop = m.WParam;
+                    uint n = Native.DragQueryFile(hDrop, 0xFFFFFFFF, IntPtr.Zero, 0);
+                    for (uint i = 0; i < n; i++)
+                    {
+                        uint len = Native.DragQueryFile(hDrop, i, IntPtr.Zero, 0);
+                        StringBuilder sb = new StringBuilder((int)len + 2);
+                        Native.DragQueryFile(hDrop, i, sb, (uint)sb.Capacity);
+                        AddPin(sb.ToString());
+                    }
+                }
+                catch (Exception ex) { Log.Write("Dock 接收拖放失败：" + ex.Message); }
+                finally { try { Native.DragFinish(m.WParam); } catch { } }
+                return;
+            }
+            base.WndProc(ref m);
+        }
+
+        protected override CreateParams CreateParams
+        {
+            get
+            {
+                CreateParams cp = base.CreateParams;
+                cp.ExStyle |= Native.WS_EX_LAYERED | Native.WS_EX_TOOLWINDOW;
+                return cp;
+            }
+        }
+
+        private void BuildTimers()
+        {
+            poll = new Timer();
+            // 自动模式下要「关掉窗口就消失」，扫得勤一点
+            poll.Interval = (cfgRef != null && cfgRef.DockAuto) ? 700 : 1500;
+            poll.Tick += delegate { try { RefreshApps(); } catch { } };
+            poll.Start();
+
+            track = new Timer();
+            track.Interval = 150;
+            track.Tick += delegate { try { TrackForeground(); } catch { } try { Track(); } catch { } };
+            track.Start();
+
+            // 启动那一两帧偶尔会画在屏幕外或发不出来，补画一次兜底，
+            // 不然 Dock 明明在跑却看不见
+            Timer kick = new Timer();
+            kick.Interval = 320;
+            kick.Tick += delegate
+            {
+                try
+                {
+                    kick.Stop(); kick.Dispose();
+                    Render(); ApplyWindow();
+                    Log.Write("Dock 补画完成 " + Width + "x" + Height + " 可见=" + Visible);
+                }
+                catch (Exception ex) { Log.Write("Dock 补画失败：" + ex.Message); }
+            };
+            kick.Start();
+        }
+
+        public void CloseNow()
+        {
+            // 先把自己藏起来：紧接着新建的那条 Dock 要抓「自己身后」的桌面，
+            // 不藏的话会把旧 Dock 一起抓进去，毛玻璃底就带着上一层图标的残影。
+            try { Visible = false; } catch { }
+            try { if (poll != null) { poll.Stop(); poll.Dispose(); poll = null; } } catch { }
+            try { if (track != null) { track.Stop(); track.Dispose(); track = null; } } catch { }
+            try { if (!IsDisposed) Close(); } catch { }
+        }
+
+        // 重新扫一遍（固定的 + 正在跑的）；列表变了才重排布局
+        public void RefreshApps()
+        {
+            // 正按着图标拖的时候别刷新：否则 1.5 秒一轮的轮询会把刚换好的顺序按 config 还原回去
+            if (dragIndex >= 0) return;
+
+            bool autoMode = cfgRef != null && cfgRef.DockAuto;
+            if (poll != null) poll.Interval = autoMode ? 700 : 1500;
+            List<DockEntry> now = DockScan.Build(cfgRef != null ? cfgRef.DockPins : null, autoMode);
+            bool changed = now.Count != entries.Count;
+            if (!changed)
+            {
+                for (int i = 0; i < now.Count; i++)
+                    if (!string.Equals(now[i].Exe, entries[i].Exe, StringComparison.OrdinalIgnoreCase)) { changed = true; break; }
+            }
+            if (!changed)
+            {
+                for (int i = 0; i < now.Count; i++)
+                    if (now[i].Visible != entries[i].Visible) { changed = true; break; }
+            }
+            // 白点（在不在跑）和回收站空满这类状态也要触发重画，否则不会自己更新
+            if (!changed)
+            {
+                for (int i = 0; i < now.Count; i++)
+                {
+                    if (now[i].Running != entries[i].Running) { changed = true; break; }
+                    string k1 = now[i].Meta != null ? (now[i].Meta.Key ?? "") : "";
+                    string k2 = entries[i].Meta != null ? (entries[i].Meta.Key ?? "") : "";
+                    if (k1 != k2) { changed = true; break; }
+                }
+            }
+            entries = now;
+
+            // 一个都没固定时也留一条「把应用拖到这里」的细胶囊，否则没地方往里拖
+            // 尺寸对不上就重新排（空的时候 changed 恒为 false，只看 changed 会停在默认 300x300）
+            int wantH = entries.Count == 0 ? 40 : (int)(size * 1.5) + dotBand + padBottom;
+            int wantW = entries.Count == 0 ? 208 : Math.Max(150, outer * 2 + entries.Count * size + Math.Max(0, entries.Count - 1) * gap);
+            // 什么都没变就别重画：以前每 700ms 无条件重绘整条 Dock，白烧 CPU
+            bool sizeDirty = Bounds.Width != wantW || Bounds.Height != wantH;
+            if (sizeDirty) Relayout();
+            else if (changed) { Render(); ApplyWindow(); }
+            if (autoHide && !Visible) return;
+            if (!Visible) Visible = true;
+        }
+
+        private void Relayout()
+        {
+            int n = entries.Count;
+            int h = n == 0 ? 40 : (int)(size * 1.5) + dotBand + padBottom;
+            int w = n == 0 ? 208 : Math.Max(150, outer * 2 + n * size + Math.Max(0, n - 1) * gap);
+            Rectangle wa = Screen.PrimaryScreen.WorkingArea;
+            baseY = wa.Bottom - h - 8;
+            Bounds = new Rectangle(wa.Left + (wa.Width - w) / 2, baseY, w, h);
+            CaptureBackdrop();
+            Render();
+            ApplyWindow();
+        }
+
+        // 抓一次自己身后那块桌面，模糊后当毛玻璃底
+        private void CaptureBackdrop()
+        {
+            backdropVersion++;   // 背景换了，面板底图得重画
+            try
+            {
+                if (backdrop != null) { backdrop.Dispose(); backdrop = null; }
+                int w = Width, h = Height;
+                if (w <= 0 || h <= 0) return;
+                IntPtr screenDc = Native.GetDC(IntPtr.Zero);
+                IntPtr memDc = Native.CreateCompatibleDC(screenDc);
+                IntPtr hBmp = Native.CreateCompatibleBitmap(screenDc, w, h);
+                IntPtr old = Native.SelectObject(memDc, hBmp);
+                if (!Native.BitBlt(memDc, 0, 0, w, h, screenDc, Left, Top, Native.SRCCOPY)) return;
+                using (Bitmap raw = Image.FromHbitmap(hBmp))
+                {
+                    int sw = Math.Max(4, w / 10), sh = Math.Max(4, h / 10);
+                    using (Bitmap small = new Bitmap(sw, sh, PixelFormat.Format32bppPArgb))
+                    using (Bitmap blur = new Bitmap(w, h, PixelFormat.Format32bppPArgb))
+                    {
+                        using (Graphics g = Graphics.FromImage(small))
+                        {
+                            g.CompositingMode = CompositingMode.SourceCopy;
+                            g.InterpolationMode = InterpolationMode.HighQualityBicubic;
+                            g.PixelOffsetMode = PixelOffsetMode.HighQuality;
+                            g.DrawImage(raw, new Rectangle(0, 0, sw, sh));
+                        }
+                        using (Graphics g = Graphics.FromImage(blur))
+                        {
+                            g.CompositingMode = CompositingMode.SourceCopy;
+                            g.InterpolationMode = InterpolationMode.HighQualityBicubic;
+                            g.PixelOffsetMode = PixelOffsetMode.HighQuality;
+                            g.DrawImage(small, new Rectangle(0, 0, w, h));
+                        }
+                        backdrop = blur.Clone(new Rectangle(0, 0, w, h), PixelFormat.Format32bppPArgb);
+                    }
+                }
+                if (old != IntPtr.Zero) Native.SelectObject(memDc, old);
+                if (hBmp != IntPtr.Zero) Native.DeleteObject(hBmp);
+                Native.DeleteDC(memDc);
+                Native.ReleaseDC(IntPtr.Zero, screenDc);
+            }
+            catch { }
+        }
+
+        private static GraphicsPath Round(Rectangle r, int radius)
+        {
+            GraphicsPath p = new GraphicsPath();
+            int d = Math.Max(1, radius * 2);
+            if (d > r.Height) d = r.Height;
+            if (d > r.Width) d = r.Width;
+            p.AddArc(r.X, r.Y, d, d, 180, 90);
+            p.AddArc(r.Right - d, r.Y, d, d, 270, 90);
+            p.AddArc(r.Right - d, r.Bottom - d, d, d, 0, 90);
+            p.AddArc(r.X, r.Bottom - d, d, d, 90, 90);
+            p.CloseFigure();
+            return p;
+        }
+
+        private double ScaleAt(int i)
+        {
+            if (hover < 0) return 1.0;
+            int d = Math.Abs(i - hover);
+            if (d == 0) return 1.42;
+            if (d == 1) return 1.16;
+            return 1.0;
+        }
+
+
+        private void Render()
+        {
+            if (Width <= 0 || Height <= 0) return;
+            long t0 = Clock.Ms;
+            const int SS = 2;
+            int bw = Width * SS, bh = Height * SS;
+            if (frameBuf == null || frameBuf.Width != bw || frameBuf.Height != bh)
+            {
+                if (frameBuf != null) frameBuf.Dispose();
+                frameBuf = new Bitmap(bw, bh, PixelFormat.Format32bppPArgb);
+            }
+
+            // 先把每个图标的中心算出来，分隔线和点击命中都吃这一份
+            int baseBottom = Height - padBottom - dotBand;
+            if (centers.Length != entries.Count) centers = new int[entries.Count];
+            for (int i = 0; i < entries.Count; i++)
+                centers[i] = (Width - (entries.Count * size + Math.Max(0, entries.Count - 1) * gap)) / 2
+                             + i * (size + gap) + size / 2;
+
+            StringBuilder sb = new StringBuilder();
+            for (int i = 0; i < entries.Count; i++) sb.Append(entries[i].Special ?? entries[i].Exe).Append('|');
+            string sig = sb.ToString();
+
+            bool panelDirty = panelLayer == null || plW != Width || plH != Height || plSize != size
+                              || plVersion != backdropVersion || sig != panelSig;
+            if (panelDirty)
+            {
+                if (panelLayer != null) panelLayer.Dispose();
+                panelLayer = new Bitmap(bw, bh, PixelFormat.Format32bppPArgb);
+                using (Graphics pg = Graphics.FromImage(panelLayer))
+                {
+                    pg.SmoothingMode = SmoothingMode.AntiAlias;
+                    pg.InterpolationMode = InterpolationMode.HighQualityBicubic;
+                    pg.PixelOffsetMode = PixelOffsetMode.HighQuality;
+                    pg.Clear(Color.Transparent);
+                    pg.ScaleTransform(SS, SS);
+                    DrawPanel(pg);
+                }
+                plW = Width; plH = Height; plSize = size; plVersion = backdropVersion; panelSig = sig;
+            }
+
+            using (Graphics g = Graphics.FromImage(frameBuf))
+            {
+                g.SmoothingMode = SmoothingMode.AntiAlias;
+                g.InterpolationMode = InterpolationMode.HighQualityBicubic;
+                g.PixelOffsetMode = PixelOffsetMode.HighQuality;
+                g.Clear(Color.Transparent);
+                g.ScaleTransform(SS, SS);
+
+                // 底图 1:1 贴上去，不缩放
+                g.DrawImage(panelLayer, new Rectangle(0, 0, Width, Height));
+
+                for (int i = 0; i < entries.Count; i++)
+                {
+                    DockEntry e = entries[i];
+                    double s = ScaleAt(i);
+                    int sz = (int)Math.Round(size * s);
+                    Rectangle ir = new Rectangle(centers[i] - sz / 2, baseBottom - sz, sz, sz);
+
+                    Image img = AppIcons.Get(e.Meta.Key, e.Exe, size * 2, (int)(size * 2 * 0.225));
+                    if (img != null)
+                    {
+                        // 图标一律全亮，不按「在不在跑」压暗
+                        g.DrawImage(img, ir);
+                    }
+
+                    // 只在「进程在跑」的图标下面点一颗白点，没跑的不点
+                    if (e.Running)
+                    {
+                        int dy = Height - padBottom - 4;
+                        using (SolidBrush sh = new SolidBrush(Color.FromArgb(60, 40, 44, 52)))
+                            g.FillEllipse(sh, centers[i] - 3, dy - 1, 7, 7);
+                        using (SolidBrush db = new SolidBrush(Color.FromArgb(245, 255, 255, 255)))
+                            g.FillEllipse(db, centers[i] - 2.5f, dy, 5f, 5f);
+                    }
+                }
+            }
+
+            if (canvas == null || canvas.Width != Width || canvas.Height != Height)
+            {
+                if (canvas != null) canvas.Dispose();
+                canvas = new Bitmap(Width, Height, PixelFormat.Format32bppArgb);
+            }
+            using (Graphics g = Graphics.FromImage(canvas))
+            {
+                g.CompositingMode = CompositingMode.SourceCopy;
+                g.InterpolationMode = InterpolationMode.HighQualityBicubic;
+                g.PixelOffsetMode = PixelOffsetMode.HighQuality;
+                g.DrawImage(frameBuf, new Rectangle(0, 0, Width, Height));
+            }
+            long cost = Clock.Ms - t0;
+            if (cost > 12) Log.Write("Dock 渲染耗时 " + cost + "ms（条目 " + entries.Count + "）");
+            if (Environment.GetEnvironmentVariable("BUBBLE_DUMP") == "1")
+            {
+                try { canvas.Save(System.IO.Path.Combine(System.IO.Path.GetTempPath(), "dock-canvas.png"), System.Drawing.Imaging.ImageFormat.Png); Log.Write("已导出 canvas " + canvas.Width + "x" + canvas.Height); }
+                catch (Exception ex) { Log.Write("导出 canvas 失败：" + ex.Message); }
+            }
+        }
+
+        // 软阴影 + 毛玻璃面板 + 空态提示 + 系统项与应用的竖线，只画一次进缓存
+        private void DrawPanel(Graphics g)
+        {
+            Rectangle panel = new Rectangle(1, 1, Width - 2, Height - 2);
+            int radius = (int)((size * 0.5) + dotBand / 2);
+
+            for (int i = 12; i >= 1; i--)
+            {
+                int a = (int)(9.0 * (1.0 - i / 12.0));
+                if (a <= 0) continue;
+                using (GraphicsPath sp = Round(new Rectangle(1 - i / 2, 1 - i / 2 + 3, Width - 2 + i, Height - 2 + i), radius + i / 2))
+                using (SolidBrush sb = new SolidBrush(Color.FromArgb(a, 0, 0, 0)))
+                    g.FillPath(sb, sp);
+            }
+
+            using (GraphicsPath pp = Round(panel, radius))
+            {
+                if (backdrop != null)
+                    using (TextureBrush tb = new TextureBrush(backdrop, WrapMode.Clamp))
+                        g.FillPath(tb, pp);
+                using (LinearGradientBrush lb = new LinearGradientBrush(panel,
+                    Color.FromArgb(172, 255, 255, 255), Color.FromArgb(136, 232, 236, 244), LinearGradientMode.Vertical))
+                    g.FillPath(lb, pp);
+                using (Pen pen = new Pen(Color.FromArgb(150, 255, 255, 255), 1f))
+                    g.DrawPath(pen, pp);
+            }
+
+            if (entries.Count == 0)
+            {
+                using (Font f = new Font("Microsoft YaHei UI", 8.5f))
+                using (SolidBrush tb = new SolidBrush(Color.FromArgb(150, 92, 96, 108)))
+                using (StringFormat sf = new StringFormat())
+                {
+                    sf.Alignment = StringAlignment.Center;
+                    sf.LineAlignment = StringAlignment.Center;
+                    g.DrawString("把应用拖到这里", f, tb, new RectangleF(0, 0, Width, Height), sf);
+                }
+            }
+
+            // 系统项（开始键 / 此电脑 / 回收站）和后面的应用之间竖一条分隔线
+            int baseBottom = Height - padBottom - dotBand;
+            for (int i = 0; i + 1 < entries.Count; i++)
+            {
+                if (string.IsNullOrEmpty(entries[i].Special) == string.IsNullOrEmpty(entries[i + 1].Special)) continue;
+                int lx = centers[i] + size / 2 + gap / 2;
+                int lh = (int)Math.Round(size * 0.56);
+                int ly = baseBottom - (size + lh) / 2;
+                using (Pen shade = new Pen(Color.FromArgb(46, 40, 44, 52), 1.2f))
+                using (Pen light = new Pen(Color.FromArgb(150, 255, 255, 255), 1.8f))
+                {
+                    g.DrawLine(light, lx, ly, lx, ly + lh);
+                    g.DrawLine(shade, lx + 1.2f, ly, lx + 1.2f, ly + lh);
+                }
+            }
+        }
+
+        private void ApplyWindow()
+        {
+            if (canvas == null || !IsHandleCreated) return;
+            IntPtr screenDc = Native.GetDC(IntPtr.Zero);
+            IntPtr memDc = Native.CreateCompatibleDC(screenDc);
+            IntPtr hBmp = IntPtr.Zero;
+            IntPtr old = IntPtr.Zero;
+            try
+            {
+                hBmp = canvas.GetHbitmap(Color.FromArgb(0));
+                old = Native.SelectObject(memDc, hBmp);
+                Native.POINT ptDst = new Native.POINT(Left, Top);
+                Native.SIZE sz = new Native.SIZE(Width, Height);
+                Native.POINT ptSrc = new Native.POINT(0, 0);
+                Native.BLENDFUNCTION bf = new Native.BLENDFUNCTION();
+                bf.BlendOp = Native.AC_SRC_OVER;
+                bf.BlendFlags = 0;
+                bf.SourceConstantAlpha = 255;
+                bf.AlphaFormat = Native.AC_SRC_ALPHA;
+                Native.UpdateLayeredWindow(Handle, screenDc, ref ptDst, ref sz, memDc, ref ptSrc, 0, ref bf, Native.ULW_ALPHA);
+            }
+            catch (Exception ex) { Log.Write("Dock 绘制失败：" + ex.Message); }
+            finally
+            {
+                if (old != IntPtr.Zero) Native.SelectObject(memDc, old);
+                if (hBmp != IntPtr.Zero) Native.DeleteObject(hBmp);
+                Native.DeleteDC(memDc);
+                Native.ReleaseDC(IntPtr.Zero, screenDc);
+            }
+        }
+
+        // 每次画的时候把每个图标的中心记下来，点哪儿就认哪个图标，
+        // 不用再拿公式反推（hover 放大时窗口重排会让公式和画面差一格）
+        private int[] centers = new int[0];
+
+        private int HitIndex(Point p)
+        {
+            if (centers.Length != entries.Count || centers.Length == 0) return -1;
+            int best = -1, bestD = int.MaxValue;
+            for (int i = 0; i < centers.Length; i++)
+            {
+                int d = Math.Abs(p.X - centers[i]);
+                if (d < bestD) { bestD = d; best = i; }
+            }
+            int lim = (size + gap) / 2 + 2;
+            return bestD <= lim ? best : -1;
+        }
+
+        protected override void OnMouseMove(MouseEventArgs e)
+        {
+            base.OnMouseMove(e);
+            int h = HitIndex(e.Location);
+
+            // 按住图标左右拖 = 直接换位置，松手就存
+            if (dragIndex >= 0 && (Control.MouseButtons & MouseButtons.Left) != 0)
+            {
+                // 只有真的挪到另一个图标上才算拖拽：手指微抖一下不该把点击吞掉
+                int to = HitIndex(e.Location);
+                if (to >= 0 && to != dragIndex && Math.Abs(e.X - pressPoint.X) + Math.Abs(e.Y - pressPoint.Y) > 3)
+                {
+                    dragMoved = true;
+                    MoveEntry(dragIndex, to);
+                    dragIndex = to;
+                    h = to;
+                }
+            }
+
+            if (h != hover) { hover = h; Render(); ApplyWindow(); }
+        }
+
+        protected override void OnMouseLeave(EventArgs e)
+        {
+            base.OnMouseLeave(e);
+            if (hover != -1) { hover = -1; Render(); ApplyWindow(); }
+        }
+
+        protected override void OnMouseDown(MouseEventArgs e)
+        {
+            base.OnMouseDown(e);
+            if (e.Button == MouseButtons.Right)
+            {
+                // 菜单要往上弹：Dock 贴着屏幕底边，往下弹会被屏幕切掉
+                try
+                {
+                    BuildMenu(entries[HitIndex(e.Location) < 0 ? 0 : HitIndex(e.Location)]);
+                    Activate();
+                    Point sp = PointToScreen(new Point(e.X, e.Y));
+                    int mh = menu.GetPreferredSize(Size.Empty).Height;
+                    if (mh <= 0) mh = 80;
+                    menu.Show(new Point(sp.X, sp.Y - mh - 8));
+                }
+                catch { }
+                return;
+            }
+            // 趁 Dock 还没被点成前台，先记下这会儿真正的活动窗口，
+            // 松手时用它判断「这家应用是不是已经在前台」，决定这次是叫出来还是收回去
+            IntPtr nowFg = Native.GetForegroundWindow();
+            fgAtDown = IsSelfWindow(nowFg) ? lastForeignFg : nowFg;
+
+            int i = HitIndex(e.Location);
+            if (i < 0) return;
+            // 左键按下先只记着：可能是点击，也可能是按住拖动换位置，松手才算数
+            pressIndex = i;
+            dragIndex = i;
+            dragMoved = false;
+            pressPoint = e.Location;
+        }
+
+        protected override void OnMouseUp(MouseEventArgs e)
+        {
+            base.OnMouseUp(e);
+            int from = pressIndex;
+            bool moved = dragMoved;
+            dragIndex = -1;
+            dragMoved = false;
+            if (e.Button != MouseButtons.Left) return;
+
+            if (moved)
+            {
+                Log.Write("Dock 拖拽排序：第 " + (from + 1) + " 项挪到第 " + (HitIndex(e.Location) + 1) + " 项");
+                SavePinOrder();
+                return;
+            }
+            if (pressIndex < 0 || pressIndex >= entries.Count) return;
+            ActivateEntry(entries[pressIndex]);
+        }
+
+        // 真正点一下图标要做的事：没在跑就启动；在跑就把它窗口叫出来；已经在前台就收回去
+        private void ActivateEntry(DockEntry en)
+        {
+            if (en == null) return;
+            Log.Write("Dock 点击：" + en.Meta.Name + " 运行=" + en.Running + " 可见=" + en.Visible);
+
+            // 系统项（开始 / 此电脑 / 回收站）：各走各的打开方式
+            if (!string.IsNullOrEmpty(en.Special))
+            {
+                ActivateSpecial(en);
+                return;
+            }
+
+            // 点第二下收回：这家应用的窗口已经在前台，再点就是"收起来"
+            IntPtr fg = AppForegroundWindow(en, fgAtDown);
+            if (fg != IntPtr.Zero)
+            {
+                Log.Write("Dock 收回：" + en.Meta.Name);
+                RetractAsync(en, fg);
+                return;
+            }
+            // 自动跟来的应用：直接把它自己的窗口抬到前面，别绕去点右下角托盘
+            if (en.Auto && en.Hwnd != IntPtr.Zero && Native.IsWindow(en.Hwnd))
+            {
+                try
+                {
+                    Native.AllowSetForegroundWindow(-1);   // ASFW_ANY
+                    if (Native.IsIconic(en.Hwnd)) Native.ShowWindowAsync(en.Hwnd, 9);   // SW_RESTORE
+                    Native.SetForegroundWindow(en.Hwnd);
+                    Log.Write("Dock 唤起（自动项）：" + en.Meta.Name);
+                    return;
+                }
+                catch (Exception ex) { Log.Write("Dock 唤起自动项失败：" + ex.Message); }
+            }
+
+            if (!en.Running && !string.IsNullOrEmpty(en.Exe) && File.Exists(en.Exe))
+            {
+                try { Process.Start(en.Exe); Log.Write("Dock 启动：" + en.Exe); }
+                catch (Exception ex) { Log.Write("Dock 启动失败：" + ex.Message); }
+                return;
+            }
+            AlertItem item = new AlertItem();
+            item.Id = "dock" + DateTime.Now.Ticks;
+            item.AppKey = en.Meta.Key;
+            item.AppName = en.Meta.Name;
+            item.AppColor = en.Meta.Color;
+            item.Title = en.Meta.Name;
+            item.Body = "";
+            item.Count = 1;
+            item.At = Clock.Ms;
+            ToastManager.Activate(item, en.Hwnd, en.Exe);
+        }
+
+        // 开始 / 此电脑 / 回收站：点一下开，开着再点一下收起
+        private void ActivateSpecial(DockEntry en)
+        {
+            string q = (en.Special ?? "").ToLowerInvariant();
+            Log.Write("Dock 系统项点击：" + en.Meta.Name);
+            ThreadPool.QueueUserWorkItem(delegate
+            {
+                try
+                {
+                    if (q == DockScan.SPEC_START)
+                    {
+                        // 等同于按一下 Win 键：开关都由系统自己管，开着就收起，关着就弹出
+                        Native.keybd_event(0x5B, 0, 0, UIntPtr.Zero);   // VK_LWIN down
+                        Thread.Sleep(70);
+                        Native.keybd_event(0x5B, 0, 2, UIntPtr.Zero);   // up
+                        Log.Write("Dock 系统项：按了 Win 键");
+                        return;
+                    }
+
+                    string folder = q == DockScan.SPEC_COMPUTER
+                        ? "::{20D04FE0-3AEA-1069-A2D8-08002B30309D}"
+                        : "shell:RecycleBinFolder";
+                    string wantTitle = q == DockScan.SPEC_COMPUTER ? "此电脑" : "回收站";
+
+                    // 已经开着一个、而且没收起来 → 再点就收起来
+                    IntPtr win = Native.FindExplorerWindow(wantTitle);
+                    if (win != IntPtr.Zero && !Native.IsIconic(win))
+                    {
+                        Native.ShowWindow(win, 6);        // SW_MINIMIZE
+                        Thread.Sleep(140);
+                        if (!Native.IsIconic(win)) Native.ShowWindow(win, 6);   // 资源管理器偶尔会自己弹回来，补一次
+                        Thread.Sleep(80);
+                        Log.Write("Dock 系统项收回：" + en.Meta.Name + " 最小化=" + Native.IsIconic(win));
+                        return;
+                    }
+
+                    Process.Start("explorer.exe", folder);
+                    Log.Write("Dock 系统项打开：" + en.Meta.Name);
+                }
+                catch (Exception ex) { Log.Write("Dock 系统项失败：" + ex.Message); }
+            });
+        }
+
+        // 前台窗口是不是这家应用的。按进程名比：微信用到好几个进程，
+        // 拿窗口 pid 去和 Dock 里记的句柄比会漏判。
+        private static IntPtr AppForegroundWindow(DockEntry en, IntPtr fg)
+        {
+            try
+            {
+                if (fg == IntPtr.Zero) return IntPtr.Zero;
+                // 已经最小化 / 藏起来的窗口不算「在用」，这时点图标该是叫出来
+                if (!Native.IsWindowVisible(fg) || Native.IsIconic(fg)) return IntPtr.Zero;
+                if (fg == en.Hwnd) return fg;
+                uint pid;
+                Native.GetWindowThreadProcessId(fg, out pid);
+                if (pid == 0) return IntPtr.Zero;
+
+                string want = "";
+                try { want = Path.GetFileNameWithoutExtension(en.Exe ?? ""); } catch { }
+                string kk = en.Meta != null ? (en.Meta.Key ?? "") : "";
+                AppMeta km = string.IsNullOrEmpty(kk) ? null : Apps.ByKey(kk);
+
+                bool hit = false;
+                using (Process p = Process.GetProcessById((int)pid))
+                {
+                    string pn = p.ProcessName;
+                    if (!string.IsNullOrEmpty(want) && string.Equals(pn, want, StringComparison.OrdinalIgnoreCase)) hit = true;
+                    if (!hit && km != null && km.Procs != null)
+                    {
+                        for (int i = 0; i < km.Procs.Length; i++)
+                            if (string.Equals(km.Procs[i], pn, StringComparison.OrdinalIgnoreCase)) { hit = true; break; }
+                    }
+                }
+                Log.Write("Dock 前台检测 fg=" + fg.ToInt64() + " 本应用=" + hit);
+                return hit ? fg : IntPtr.Zero;
+            }
+            catch (Exception ex) { Log.Write("Dock 前台检测失败：" + ex.Message); return IntPtr.Zero; }
+        }
+
+        // 收回：这几家的快捷键本身就是「开 / 关」开关，发一下就自己收进托盘；
+        // 没快捷键或者按了没反应（有的版本快捷键只管开不管关），退回最小化。
+        private void RetractAsync(DockEntry en, IntPtr fg)
+        {
+            string kk = en.Meta != null ? (en.Meta.Key ?? "") : "";
+            bool hasHk = TrayActivator.HasHotkey(kk);
+            ThreadPool.QueueUserWorkItem(delegate
+            {
+                try
+                {
+                    if (hasHk)
+                    {
+                        TrayActivator.SendOpenHotkey(kk);
+                        Thread.Sleep(420);
+                        if (!Native.IsWindow(fg) || !Native.IsWindowVisible(fg) || Native.IsIconic(fg))
+                        {
+                            Log.Write("Dock 收回方式：快捷键");
+                            return;
+                        }
+                    }
+                    if (Native.IsWindow(fg) && Native.IsWindowVisible(fg) && !Native.IsIconic(fg))
+                        Native.ShowWindowAsync(fg, 6); // SW_MINIMIZE
+                    Log.Write("Dock 收回方式：" + (hasHk ? "快捷键没关掉，补最小化" : "最小化"));
+                }
+                catch (Exception ex) { Log.Write("Dock 收回失败：" + ex.Message); }
+            });
+        }
+
+        // 换位置：在列表里搬一格，立刻重画
+        private void MoveEntry(int from, int to)
+        {
+            if (from < 0 || to < 0 || from >= entries.Count || to >= entries.Count || from == to) return;
+            DockEntry en = entries[from];
+            entries.RemoveAt(from);
+            entries.Insert(to, en);
+            Render();
+            ApplyWindow();
+        }
+
+        // 把当前顺序写回 config 的 dock_pins
+        private void SavePinOrder()
+        {
+            try
+            {
+                Config c = cfgRef ?? ToastManager.CurrentConfig;
+                if (c == null) return;
+                List<string> now = new List<string>();
+                for (int i = 0; i < entries.Count; i++)
+                {
+                    if (entries[i].Auto) continue;   // 自动跟来的不写进 pins，关掉窗口就该消失
+                    string kk = PinKey(entries[i]);
+                    if (!string.IsNullOrEmpty(kk)) now.Add(kk);
+                }
+                if (now.Count == 0) return;
+                c.DockPins.Clear();
+                c.DockPins.AddRange(now);
+                c.Save();
+                Log.Write("Dock 顺序已保存：" + string.Join(" / ", now.ToArray()));
+            }
+            catch (Exception ex) { Log.Write("Dock 保存顺序失败：" + ex.Message); }
+        }
+
+        // ── 自定义应用：拖进来加、右键移除/挪位置 ─────────────────────────
+        private static string ExeOfDrop(string path)
+        {
+            try
+            {
+                if (string.IsNullOrEmpty(path)) return null;
+                string p = path.Trim().Trim('"');
+                if (p.EndsWith(".lnk", StringComparison.OrdinalIgnoreCase))
+                {
+                    // 快捷方式：问一下 WScript.Shell 它指向哪个 exe
+                    Type t = Type.GetTypeFromProgID("WScript.Shell");
+                    if (t == null) return null;
+                    object sh = Activator.CreateInstance(t);
+                    object lnk = t.InvokeMember("CreateShortcut", System.Reflection.BindingFlags.InvokeMethod, null, sh, new object[] { p });
+                    string target = (string)t.InvokeMember("TargetPath", System.Reflection.BindingFlags.GetProperty, null, lnk, null);
+                    return target;
+                }
+                if (p.EndsWith(".exe", StringComparison.OrdinalIgnoreCase)) return p;
+            }
+            catch { }
+            return null;
+        }
+
+        private static bool HasDroppable(IDataObject data)
+        {
+            try
+            {
+                if (data == null || !data.GetDataPresent(DataFormats.FileDrop)) return false;
+                string[] files = data.GetData(DataFormats.FileDrop) as string[];
+                if (files == null) return false;
+                for (int i = 0; i < files.Length; i++)
+                    if (ExeOfDrop(files[i]) != null) return true;
+            }
+            catch { }
+            return false;
+        }
+
+        // 拖进来的东西加进 Dock：只认 exe 和快捷方式，重复的跳过
+        public void AddPin(string path)
+        {
+            string exe = ExeOfDrop(path);
+            if (string.IsNullOrEmpty(exe) || !File.Exists(exe))
+            {
+                Log.Write("Dock 拖入忽略：" + path);
+                return;
+            }
+            Config c = cfgRef ?? ToastManager.CurrentConfig;
+            for (int i = 0; i < c.DockPins.Count; i++)
+            {
+                if (string.Equals(c.DockPins[i], exe, StringComparison.OrdinalIgnoreCase))
+                {
+                    Log.Write("Dock 已在里面：" + exe);
+                    return;
+                }
+            }
+            c.DockPins.Add(exe);
+            c.Save();
+            Log.Write("Dock 新增：" + exe);
+            RefreshApps();
+        }
+
+        // 钉在 Dock 上的标识：普通应用是 exe 路径，系统项是 ::xxx
+        private static string PinKey(DockEntry e)
+        {
+            if (e == null) return "";
+            return !string.IsNullOrEmpty(e.Special) ? e.Special : (e.Exe ?? "");
+        }
+
+        private void RemovePin(DockEntry e)
+        {
+            string key = PinKey(e);
+            if (string.IsNullOrEmpty(key)) return;
+            Config c = cfgRef ?? ToastManager.CurrentConfig;
+            for (int i = c.DockPins.Count - 1; i >= 0; i--)
+            {
+                if (string.Equals(c.DockPins[i], key, StringComparison.OrdinalIgnoreCase)) c.DockPins.RemoveAt(i);
+            }
+            c.Save();
+            Log.Write("Dock 移除：" + key);
+            RefreshApps();
+        }
+
+        private void MovePin(DockEntry e, int dir)
+        {
+            string key = PinKey(e);
+            if (string.IsNullOrEmpty(key)) return;
+            Config c = cfgRef ?? ToastManager.CurrentConfig;
+            int at = -1;
+            for (int i = 0; i < c.DockPins.Count; i++)
+                if (string.Equals(c.DockPins[i], key, StringComparison.OrdinalIgnoreCase)) { at = i; break; }
+            int to = at + dir;
+            if (at < 0 || to < 0 || to >= c.DockPins.Count) return;
+            string tmp = c.DockPins[at];
+            c.DockPins[at] = c.DockPins[to];
+            c.DockPins[to] = tmp;
+            c.Save();
+            RefreshApps();
+        }
+
+        // 菜单跟着被点的图标走：自己的应用才有「移除 / 左右移」
+        private void BuildMenu(DockEntry e)
+        {
+            menu.Items.Clear();
+            // 回收站专属：清空里面的东西
+            if (e != null && e.Special == DockScan.SPEC_RECYCLE)
+            {
+                bool empty = DockScan.RecycleEmpty();
+                ToolStripMenuItem miEmpty = new ToolStripMenuItem(empty ? "回收站已经是空的" : "清空回收站");
+                miEmpty.Enabled = !empty;
+                miEmpty.Click += delegate { EmptyRecycle(); };
+                menu.Items.Add(miEmpty);
+                menu.Items.Add(new ToolStripSeparator());
+            }
+            if (e != null && e.Auto && !e.Pinned)
+            {
+                DockEntry ae = e;
+                menu.Items.Add("固定在 Dock（关掉也留着）", null, delegate
+                {
+                    Config cc = cfgRef ?? ToastManager.CurrentConfig;
+                    if (cc == null) return;
+                    for (int i = 0; i < cc.DockPins.Count; i++)
+                        if (string.Equals(cc.DockPins[i], ae.Exe, StringComparison.OrdinalIgnoreCase)) return;
+                    cc.DockPins.Add(ae.Exe);
+                    cc.Save();
+                    Log.Write("Dock 自动项已固定：" + ae.Exe);
+                    RefreshApps();
+                });
+                menu.Items.Add(new ToolStripSeparator());
+            }
+            if (e != null && e.Pinned)
+            {
+                DockEntry pe = e;
+                menu.Items.Add("从 Dock 移除本应用", null, delegate { RemovePin(pe); });
+                menu.Items.Add("向左移一位", null, delegate { MovePin(pe, -1); });
+                menu.Items.Add("向右移一位", null, delegate { MovePin(pe, 1); });
+                menu.Items.Add(new ToolStripSeparator());
+            }
+            menu.Items.Add("设置…", null, delegate { Program.Post(delegate { Program.OpenSettings(); }); });
+            menu.Items.Add("隐藏 Dock 栏", null, delegate
+            {
+                Config c = ToastManager.CurrentConfig;
+                c.DockOn = false;
+                c.Save();
+                Log.Write("Dock 栏已关闭（托盘菜单）");
+                Program.Post(delegate { DockManager.Stop(); });
+            });
+        }
+
+        // 清空回收站：先问一句，确认后静默清掉，再把图标从「满」换成「空」
+        private void EmptyRecycle()
+        {
+            try
+            {
+                if (DockScan.RecycleEmpty())
+                {
+                    Log.Write("清空回收站：本来就是空的");
+                    return;
+                }
+                DialogResult r = MessageBox.Show(
+                    "清空回收站？里面的东西会被彻底删掉，找不回来了。",
+                    "冒泡 · 清空回收站",
+                    MessageBoxButtons.OKCancel, MessageBoxIcon.Warning, MessageBoxDefaultButton.Button2);
+                if (r != DialogResult.OK) { Log.Write("清空回收站：已取消"); return; }
+
+                Cursor cur = Cursor;
+                Cursor = Cursors.WaitCursor;
+                Application.DoEvents();
+                // 1=不要确认框 2=不要进度条 4=不要声音，确认和提示都在上面自己做过了
+                int hr = Native.SHEmptyRecycleBin(IntPtr.Zero, null, 0x1 | 0x2 | 0x4);
+                Cursor = cur;
+
+                if (hr == 0) Log.Write("清空回收站：完成");
+                else
+                {
+                    Log.Write("清空回收站：失败 hr=0x" + hr.ToString("X8"));
+                    MessageBox.Show("没能清空，系统返回 0x" + hr.ToString("X8") + "。", "冒泡",
+                        MessageBoxButtons.OK, MessageBoxIcon.Error);
+                }
+                RefreshApps();
+            }
+            catch (Exception ex) { Log.Write("清空回收站异常：" + ex.Message); }
+        }
+
+        // 自动隐藏：只有开着「自动隐藏」才跑；鼠标贴到底边就浮出来
+        // 点 Dock 的一瞬间前台已经被 Dock 自己抢走了，只能靠上一次轮询记下的
+        // 「用户在用什么」来判断这次该叫出来还是收回去
+        private void TrackForeground()
+        {
+            try
+            {
+                IntPtr h = Native.GetForegroundWindow();
+                if (h == IntPtr.Zero || IsSelfWindow(h)) return;
+                lastForeignFg = h;
+            }
+            catch { }
+        }
+
+        private static bool IsSelfWindow(IntPtr h)
+        {
+            try
+            {
+                if (h == IntPtr.Zero) return false;
+                uint pid;
+                Native.GetWindowThreadProcessId(h, out pid);
+                return pid == (uint)Process.GetCurrentProcess().Id;
+            }
+            catch { return false; }
+        }
+
+        private void Track()
+        {
+            if (!autoHide) { if (!Visible && entries.Count > 0) Visible = true; return; }
+            Rectangle wa = Screen.PrimaryScreen.WorkingArea;
+            Point p = Cursor.Position;
+            Rectangle reveal = new Rectangle(Left - 30, wa.Bottom - 44, Width + 60, 44);
+            bool near = reveal.Contains(p);
+            if (near && !Visible && entries.Count > 0) { Visible = true; ApplyWindow(); }
+            else if (!near && Visible && !Bounds.Contains(p)) Visible = false;
+        }
+
+        protected override void OnFormClosed(FormClosedEventArgs e)
+        {
+            base.OnFormClosed(e);
+            try { if (canvas != null) { canvas.Dispose(); canvas = null; } } catch { }
+            try { if (backdrop != null) { backdrop.Dispose(); backdrop = null; } } catch { }
+        }
+    }
+
+    public static class DockManager
+    {
+        private static DockForm form;
+
+        public static void Apply(Config cfg)
+        {
+            Stop();
+            if (cfg == null || !cfg.DockOn) return;
+            try
+            {
+                form = new DockForm(cfg);
+                form.Show();
+                Log.Write("Dock 栏已启动，图标 " + cfg.DockSize + "px，自动隐藏=" + cfg.DockAutoHide);
+            }
+            catch (Exception ex) { Log.Write("Dock 启动失败：" + ex.Message); form = null; }
+        }
+
+        public static void Stop()
+        {
+            try { if (form != null) { form.CloseNow(); form = null; } } catch { form = null; }
+        }
+
+        public static void Refresh()
+        {
+            try { if (form != null) form.RefreshApps(); } catch { }
         }
     }
 
@@ -2504,6 +4213,8 @@ while ($true) {
     {
         private Stepper nWidth, nSeconds, nMax, nMargin;
         private ToggleSwitch cMuted, cSender, cStart, cHttp;
+        private ToggleSwitch cDock, cDockHide, cDockAuto;
+        private Stepper nDockSize;
         private ToggleSwitch cCursor;
         private TextBox tHotkey, tQqHotkey, tWecomHotkey, tFeishuHotkey, tDingtalkHotkey;
         private Panel[] pages;
@@ -2531,11 +4242,12 @@ while ($true) {
 
             BuildSidebar();
 
-            pages = new Panel[4];
+            pages = new Panel[5];
             pages[0] = BuildGeneral(cfg);
             pages[1] = BuildLook(cfg);
-            pages[2] = BuildHotkeys(cfg);
-            pages[3] = BuildAbout();
+            pages[2] = BuildDock(cfg);
+            pages[3] = BuildHotkeys(cfg);
+            pages[4] = BuildAbout();
             for (int i = 0; i < pages.Length; i++)
             {
                 pages[i].Bounds = new Rectangle(164, 0, 496, 549);
@@ -2601,12 +4313,13 @@ while ($true) {
             g1.BackColor = Color.Transparent;
             side.Controls.Add(g1);
 
-            string[] names = new string[] { "通用", "外观", "唤醒", "关于" };
-            string[] glyphs = new string[] { "gear", "look", "wake", "about" };
+            string[] names = new string[] { "通用", "外观", "Dock", "唤醒", "关于" };
+            string[] glyphs = new string[] { "gear", "look", "dock", "wake", "about" };
             Color[] colors = new Color[]
             {
                 Color.FromArgb(124, 110, 250),
                 Color.FromArgb(92, 118, 240),
+                Color.FromArgb(58, 132, 240),
                 Color.FromArgb(64, 140, 235),
                 Color.FromArgb(150, 150, 160)
             };
@@ -2626,7 +4339,7 @@ while ($true) {
             }
 
             Label ver = new Label();
-            ver.Text = "v1.1.1";
+            ver.Text = "v2.0.0";
             ver.Font = new Font("Microsoft YaHei UI", 7.5f);
             ver.ForeColor = Color.FromArgb(165, 165, 172);
             ver.Bounds = new Rectangle(16, 572, 100, 16);
@@ -2697,6 +4410,27 @@ while ($true) {
             return p;
         }
 
+        // ───────────────── Dock ─────────────────
+        private Panel BuildDock(Config c)
+        {
+            Panel p = NewPage("Dock");
+
+            p.Controls.Add(SectionLabel("屏幕底边一条毛玻璃长条，把任意 exe 或快捷方式拖进来就能加。", 20, 48));
+
+            Card card1 = NewCard(p, 78, 204);
+            cDock = ToggleRow(card1, "显示 Dock 栏", "底部居中，图标点一下就唤起对应窗口", 8, c.DockOn);
+            cDockHide = ToggleRow(card1, "自动隐藏", "鼠标离开就收起来，贴到屏幕底边再浮出来", 74, c.DockAutoHide);
+            cDockAuto = ToggleRow(card1, "自动加入打开的应用", "开着的窗口自己排上 Dock，窗口一关就消失；自己拖进来的永久保留", 140, c.DockAuto);
+            Sep(card1, 72);
+            Sep(card1, 138);
+
+            Card card2 = NewCard(p, 296, 84);
+            nDockSize = NumRow(card2, "图标大小", "32–72px，默认 48", 8, 32, 72, c.DockSize, 4, "px");
+
+            p.Controls.Add(SectionLabel("自己拖进来的应用按住图标左右拖就能换位置，右键可以移除；", 20, 402));
+            p.Controls.Add(SectionLabel("点一下把窗口叫到前面，再点一下收回；在跑的下面有白点。", 20, 424));
+            return p;
+        }
         // ───────────────── 唤醒 ─────────────────
         private Panel BuildHotkeys(Config c)
         {
@@ -2743,9 +4477,9 @@ while ($true) {
             Panel p = NewPage("关于");
 
             Card card = NewCard(p, 54, 186);
-            card.Controls.Add(RowTitle("冒泡 1.1.1", 18, 16));
+            card.Controls.Add(RowTitle("冒泡 2.0.0", 18, 16));
 
-            Label d = RowDesc("微信、企业微信、飞书、钉钉、QQ 来消息时，右上角弹一张卡，点一下就把窗口叫出来。（本APP借鉴了岛仔，纯自己做的玩的，不喜勿喷，谢谢！！！）", 18, 42);
+            Label d = RowDesc("微信、企业微信、飞书、钉钉、QQ 来消息时，右上角弹一张卡，点一下就把窗口叫出来；屏幕底部还有一条 Dock 栏，列着正在运行的这几家，点图标一样能唤起。（本APP借鉴了岛仔，纯自己做的玩的，不喜勿喷，谢谢！！！）", 18, 42);
             d.Width = 420;
             d.Height = 84;
             card.Controls.Add(d);
@@ -2952,6 +4686,11 @@ while ($true) {
             c.QqHotkey = tQqHotkey.Text.Trim();
             c.WecomHotkey = tWecomHotkey.Text.Trim();
             c.FeishuHotkey = tFeishuHotkey.Text.Trim();
+            c.DingtalkHotkey = tDingtalkHotkey.Text.Trim();
+            c.DockOn = cDock.Checked;
+            c.DockSize = (int)nDockSize.Value;
+            c.DockAutoHide = cDockHide.Checked;
+            c.DockAuto = cDockAuto.Checked;
             c.Save();
             Startup.Set(cStart.Checked);
             Log.Write("设置已保存");
@@ -3107,7 +4846,16 @@ while ($true) {
                         g.FillPath(wb, half);
                     }
                 }
-                else if (Glyph == "wake")
+                else if (Glyph == "dock")
+                {
+                    // Dock：一条圆角长条 + 三个圆点
+                    using (System.Drawing.Drawing2D.GraphicsPath bar = Card.Round(
+                        Rectangle.Round(new RectangleF(3.2f, 8.6f, 17.6f, 6.6f)), 3))
+                        g.FillPath(wb, bar);
+                    g.FillEllipse(wb, 7.4f, 18.4f, 1.9f, 1.9f);
+                    g.FillEllipse(wb, 11.1f, 18.4f, 1.9f, 1.9f);
+                    g.FillEllipse(wb, 14.8f, 18.4f, 1.9f, 1.9f);
+                }                else if (Glyph == "wake")
                 {
                     // 唤醒：闪电
                     System.Drawing.PointF[] bolt = new System.Drawing.PointF[]
@@ -3577,6 +5325,7 @@ while ($true) {
                     StartUiWatchdog();
 
                     SetupTray();
+                    DockManager.Apply(ConfigStatic);
 
                     // 双击 exe 启动（不带 --quiet）→ 直接把设置界面打开
                     if (!quiet)
@@ -3632,7 +5381,7 @@ while ($true) {
         private static SettingsForm settingsForm;
         private static bool settingsOpen;
 
-        private static void OpenSettings()
+        public static void OpenSettings()
         {
             if (settingsOpen)
             {
@@ -3659,6 +5408,7 @@ while ($true) {
                         // 宽高/边距/静音等即时生效；下一张卡片就用新尺寸
                         ToastManager.CurrentConfig = ConfigStatic;
                         Log.Write("应用新设置：宽 " + ConfigStatic.CardWidth + "，停留 " + ConfigStatic.CardSeconds + " 秒");
+                        DockManager.Apply(ConfigStatic);
                     }
                 }
             }
@@ -3718,10 +5468,10 @@ while ($true) {
             });
             menu.Items.Add("清空历史", null, delegate { Post(delegate { Store.Clear(); }); });
             menu.Items.Add(new ToolStripSeparator());
-            menu.Items.Add("关于 冒泡 1.1.1", null, delegate
+            menu.Items.Add("关于 冒泡 2.0.0", null, delegate
             {
                 MessageBox.Show(
-                    "冒泡 1.1.1\n\n右上角 macOS 风格卡片通知，支持微信、企业微信、飞书、钉钉、QQ。\n配置目录：" + Config.Dir,
+                    "冒泡 2.0.0\n\n右上角 macOS 风格卡片通知，屏幕底部还有一条 Dock 栏。\n支持微信、企业微信、飞书、钉钉、QQ。\n配置目录：" + Config.Dir,
                     "冒泡", MessageBoxButtons.OK, MessageBoxIcon.Information);
             });
             menu.Items.Add("退出", null, delegate

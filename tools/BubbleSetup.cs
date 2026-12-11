@@ -120,7 +120,12 @@ namespace BubbleSetup
                 + "  \"wecom_hotkey\": \"Ctrl+O\",\n"
                 + "  \"feishu_hotkey\": \"Ctrl+Shift+W\",\n"
                 + "  \"dingtalk_hotkey\": \"Ctrl+Alt+Shift+W\",\n"
-                + "  \"toast_watch\": true\n"
+                + "  \"toast_watch\": true,\n"
+                + "  \"dock_on\": true,\n"
+                + "  \"dock_size\": 48,\n"
+                + "  \"dock_autohide\": false,\n"
+                + "  \"dock_auto\": true,\n"
+                + "  \"dock_pins\": \"::start\\n::computer\\n::recyclebin\\nC:\\\\Program Files\\\\Tencent\\\\Weixin\\\\Weixin.exe\\nC:\\\\Program Files\\\\Tencent\\\\QQNT\\\\QQ.exe\\nC:\\\\Users\\\\苏建\\\\AppData\\\\Local\\\\JianyingPro\\\\Apps\\\\JianyingPro.exe\"\n"
                 + "}\n";
             Directory.CreateDirectory(Paths.DataDir);
             File.WriteAllText(cfgPath, json, new UTF8Encoding(false));
@@ -129,7 +134,7 @@ namespace BubbleSetup
 
     public class SetupForm : Form
     {
-        private Label lbState, lbStatus, lbHead, lbSub;
+        private Label lbState, lbStatus, lbHead;
         private Panel track, fill;
         private Button btnInstall, btnUninstall, btnClose;
         private CheckBox chkData;
@@ -141,11 +146,11 @@ namespace BubbleSetup
 
         public SetupForm()
         {
-            Text = "冒泡 Bubble 1.1.1 安装程序";
+            Text = "冒泡 Bubble 2.0.0 安装程序";
             FormBorderStyle = FormBorderStyle.FixedSingle;
             MaximizeBox = false;
             StartPosition = FormStartPosition.CenterScreen;
-            ClientSize = new Size(500, 344);
+            ClientSize = new Size(500, 386);
             BackColor = Color.White;
             Font = new Font("Microsoft YaHei UI", 9f);
             AutoScaleMode = AutoScaleMode.None;
@@ -161,56 +166,75 @@ namespace BubbleSetup
             lbHead.Text = "冒泡 Bubble";
             lbHead.Font = new Font("Microsoft YaHei UI", 14f, FontStyle.Bold);
             lbHead.ForeColor = TxMain;
-            lbHead.Bounds = new Rectangle(88, 20, 380, 28);
+            lbHead.Bounds = new Rectangle(88, 31, 380, 28);
             Controls.Add(lbHead);
 
-            lbSub = new Label();
-            lbSub.Text = "微信 / 企业微信 / 飞书 / 钉钉 / QQ 消息提醒";
-            lbSub.ForeColor = TxSub;
-            lbSub.Bounds = new Rectangle(90, 50, 380, 20);
-            Controls.Add(lbSub);
-
             Panel line = new Panel();
-            line.Bounds = new Rectangle(20, 88, 460, 1);
+            line.Bounds = new Rectangle(20, 82, 460, 1);
             line.BackColor = Color.FromArgb(232, 232, 236);
             Controls.Add(line);
 
             lbState = new Label();
-            lbState.Bounds = new Rectangle(20, 100, 460, 38);
+            lbState.Bounds = new Rectangle(20, 94, 460, 38);
             lbState.ForeColor = Color.FromArgb(64, 64, 70);
             Controls.Add(lbState);
 
             track = new Panel();
-            track.Bounds = new Rectangle(20, 146, 460, 6);
+            track.Bounds = new Rectangle(20, 140, 460, 6);
             track.BackColor = Color.FromArgb(237, 237, 241);
             Controls.Add(track);
 
             fill = new Panel();
-            fill.Bounds = new Rectangle(20, 146, 0, 6);
+            fill.Bounds = new Rectangle(20, 140, 0, 6);
             fill.BackColor = Accent;
             Controls.Add(fill);
             fill.BringToFront();
 
             lbStatus = new Label();
-            lbStatus.Bounds = new Rectangle(20, 160, 460, 56);
+            lbStatus.Bounds = new Rectangle(20, 154, 460, 34);
             lbStatus.ForeColor = TxSub;
             Controls.Add(lbStatus);
 
+            // 本次更新说明：装/卸载窗口里直接写清楚这一版新增了什么
+            Label lbUpdTitle = new Label();
+            lbUpdTitle.Text = "本次更新 2.0.0";
+            lbUpdTitle.Font = new Font("Microsoft YaHei UI", 9f, FontStyle.Bold);
+            lbUpdTitle.ForeColor = TxMain;
+            lbUpdTitle.Bounds = new Rectangle(20, 196, 460, 20);
+            Controls.Add(lbUpdTitle);
+
+            string[] notes = new string[]
+            {
+                "· 新增底部 Dock 栏：拖 exe / 快捷方式到长条上固定，拖动换位、右键移除",
+                "· 开着的窗口自动排上 Dock，收起、最小化都还在，关掉软件才消失",
+                "· 开始键、此电脑、回收站也能放进来，与应用之间有一条竖线分隔",
+                "· 图标全亮，运行中的下面有白点；可自动隐藏、图标大小 32–72 可调"
+            };
+            for (int i = 0; i < notes.Length; i++)
+            {
+                Label ln = new Label();
+                ln.AutoSize = false;
+                ln.Text = notes[i];
+                ln.ForeColor = Color.FromArgb(96, 96, 104);
+                ln.Bounds = new Rectangle(24, 220 + i * 20, 466, 19);
+                Controls.Add(ln);
+            }
+
             chkData = new CheckBox();
             chkData.Text = "卸载时把配置和历史（config.json、items.json）一起删掉";
-            chkData.Bounds = new Rectangle(20, 226, 460, 24);
+            chkData.Bounds = new Rectangle(20, 308, 460, 24);
             chkData.ForeColor = Color.FromArgb(96, 96, 104);
             Controls.Add(chkData);
 
-            btnClose = MakeButton("关闭", 20, 288, false);
+            btnClose = MakeButton("关闭", 20, 340, false);
             btnClose.Click += delegate { if (!busy) Close(); };
             Controls.Add(btnClose);
 
-            btnUninstall = MakeButton("卸载", 256, 288, false);
+            btnUninstall = MakeButton("卸载", 256, 340, false);
             btnUninstall.Click += delegate { StartUninstall(); };
             Controls.Add(btnUninstall);
 
-            btnInstall = MakeButton("安装", 366, 288, true);
+            btnInstall = MakeButton("安装", 366, 340, true);
             btnInstall.Click += delegate { StartInstall(); };
             Controls.Add(btnInstall);
 
@@ -342,6 +366,11 @@ namespace BubbleSetup
                         }
                         break;
                     case 2:
+                        // 已有配置先留备份，别把用户调好的 Dock 冲掉
+                        try {
+                            string oldCfg = Path.Combine(Paths.DataDir, "config.json");
+                            if (File.Exists(oldCfg)) File.Copy(oldCfg, oldCfg + ".bak", true);
+                        } catch { }
                         Ops.WriteDefaultConfig();
                         break;
                     case 3:

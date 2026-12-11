@@ -31,3 +31,6 @@ assets/bubble*.png
 assets/app-1024.png
 assets/app-old.ico
 assets/logo-1024.png
+*.bak2
+assets/bubble*-1024.png
+assets/*-2048.png
