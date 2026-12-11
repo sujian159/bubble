@@ -12,7 +12,7 @@ $oldDataDir = Join-Path $env:LOCALAPPDATA "InfoAlert"
 
 function Say($t) { Write-Host $t -ForegroundColor Cyan }
 
-Say "== 冒泡 Bubble 1.3.0 安装 =="
+Say "== 冒泡 Bubble 1.1.0 安装 =="
 
 if (-not (Test-Path -LiteralPath (Join-Path $payload "冒泡.exe"))) {
     Write-Host "安装包不完整：找不到 payload\冒泡.exe" -ForegroundColor Red

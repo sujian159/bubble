@@ -2626,7 +2626,7 @@ while ($true) {
             }
 
             Label ver = new Label();
-            ver.Text = "v1.3.0";
+            ver.Text = "v1.1.0";
             ver.Font = new Font("Microsoft YaHei UI", 7.5f);
             ver.ForeColor = Color.FromArgb(165, 165, 172);
             ver.Bounds = new Rectangle(16, 572, 100, 16);
@@ -2743,7 +2743,7 @@ while ($true) {
             Panel p = NewPage("关于");
 
             Card card = NewCard(p, 54, 186);
-            card.Controls.Add(RowTitle("冒泡 1.3.0", 18, 16));
+            card.Controls.Add(RowTitle("冒泡 1.1.0", 18, 16));
 
             Label d = RowDesc("微信、企业微信、飞书、钉钉、QQ 来消息时，右上角弹一张卡，点一下就把窗口叫出来。（本APP借鉴了岛仔，纯自己做的玩的，不喜勿喷，谢谢！！！）", 18, 42);
             d.Width = 420;
@@ -3718,10 +3718,10 @@ while ($true) {
             });
             menu.Items.Add("清空历史", null, delegate { Post(delegate { Store.Clear(); }); });
             menu.Items.Add(new ToolStripSeparator());
-            menu.Items.Add("关于 冒泡 1.3.0", null, delegate
+            menu.Items.Add("关于 冒泡 1.1.0", null, delegate
             {
                 MessageBox.Show(
-                    "冒泡 1.3.0\n\n右上角 macOS 风格卡片通知，支持微信、企业微信、飞书、钉钉、QQ。\n配置目录：" + Config.Dir,
+                    "冒泡 1.1.0\n\n右上角 macOS 风格卡片通知，支持微信、企业微信、飞书、钉钉、QQ。\n配置目录：" + Config.Dir,
                     "冒泡", MessageBoxButtons.OK, MessageBoxIcon.Information);
             });
             menu.Items.Add("退出", null, delegate
