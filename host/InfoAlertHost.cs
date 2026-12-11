@@ -132,7 +132,7 @@ namespace InfoAlert
         public string WechatHotkey = "Ctrl+Alt+W"; // 微信「显示/隐藏窗口」快捷键；留空表示不用快捷键
         public string QqHotkey = "Ctrl+Alt+Z";     // QQ「热键 → 呼出QQ」快捷键；留空表示不用快捷键
         public string WecomHotkey = "Ctrl+O";       // 企业微信默认用 Ctrl+O 打开/隐藏主面板
-        public string FeishuHotkey = "";           // 飞书没有公认的全局唤出键，默认留空 = 点托盘图标
+        public string FeishuHotkey = "Ctrl+Shift+W"; // 飞书默认 Ctrl+Shift+W 唤出主窗口
         public bool ToastWatch = true;             // 监听 Windows 系统通知（QQ 收在托盘时只有这条路能收到）
 
         public static string Dir
@@ -2706,9 +2706,9 @@ while ($true) {
 
             Card card3 = NewCard(p, 260, 104);
             tFeishuHotkey = HotkeyCard(card3, "飞书唤醒键",
-                "飞书没有自带全局唤出键，一般留空",
+                "必须跟飞书快捷键设置里的组合键保持一致（默认 Ctrl+Shift+W）",
                 "点框后按组合键；留空=只点托盘图标",
-                c.FeishuHotkey, "", "飞书");
+                c.FeishuHotkey, "Ctrl+Shift+W", "飞书");
 
             Card card4 = NewCard(p, 370, 104);
             tQqHotkey = HotkeyCard(card4, "QQ 唤醒键",
