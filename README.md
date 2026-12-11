@@ -19,10 +19,10 @@
 
 ## 怎么装
 
-1. 到 [Releases](https://github.com/sujian159/bubble/releases/latest) 下载 `冒泡-1.1.0.zip` 并解压
-2. 双击 `安装.cmd`，脚本会装到 `%LOCALAPPDATA%\Programs\冒泡`，建好桌面和开始菜单快捷方式，并加开机自启
+1. 到 [Releases](https://github.com/sujian159/bubble/releases/latest) 下载 `冒泡-1.1.1.zip` 并解压
+2. 双击 `冒泡安装程序.exe`，在弹出的窗口里点「安装」——会装到 `%LOCALAPPDATA%\Programs\冒泡`，建好桌面和开始菜单快捷方式，并加开机自启（压缩包要整个解压，程序依赖同目录的 `payload` 文件夹）
 3. 装完托盘里就有「冒泡」图标，双击 exe 或点托盘菜单「设置…」可以调参数
-4. 不想要了，双击 `卸载.cmd`（配置会保留在 `%LOCALAPPDATA%\冒泡`，想彻底清干净手动删掉即可）
+4. 不想要了，双击 `冒泡安装程序.exe` 点「卸载」，确认即可（配置默认保留在 `%LOCALAPPDATA%\冒泡`，勾上「卸载时把配置和历史一起删掉」就会一并清掉）
 
 ## 从源码编译
 
@@ -45,7 +45,8 @@ C:\Windows\Microsoft.NET\Framework64\v4.0.30319\csc.exe `
 | 路径 | 说明 |
 | --- | --- |
 | `host\InfoAlertHost.cs` | 全部逻辑：托盘、卡片绘制、消息检测、设置窗口 |
-| `standalone\` | 安装包内容：`安装.cmd`、`卸载.cmd`、`install.ps1`、`uninstall.ps1`、`使用说明.txt` |
+| `standalone\` | 安装包内容：`冒泡安装程序.exe`、`使用说明.txt`、`payload\` |
+| `tools\BubbleSetup.cs` | 图形化安装/卸载程序源码（WinForms） |
 | `assets\` | 应用图标（ico + 1024 png） |
 | `tools\` | 图标转换、窗口探测等小工具 |
 

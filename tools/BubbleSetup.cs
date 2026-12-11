@@ -1,0 +1,440 @@
+// 冒泡 Bubble · 图形化安装/卸载程序
+// 编译：csc /target:winexe /out:冒泡安装程序.exe /win32icon:..\assets\app.ico
+//       /r:System.dll /r:System.Drawing.dll /r:System.Windows.Forms.dll BubbleSetup.cs
+using System;
+using System.Diagnostics;
+using System.Drawing;
+using System.IO;
+using System.Runtime.InteropServices;
+using System.Text;
+using System.Threading;
+using System.Windows.Forms;
+using Microsoft.Win32;
+
+// ── 快捷方式（IShellLink） ───────────────────────────────────────────
+[ComImport, Guid("00021401-0000-0000-C000-000000000046")]
+internal class ShellLinkCoClass { }
+
+[ComImport, InterfaceType(ComInterfaceType.InterfaceIsIUnknown), Guid("000214F9-0000-0000-C000-000000000046")]
+internal interface IShellLinkW
+{
+    void GetPath([Out, MarshalAs(UnmanagedType.LPWStr)] StringBuilder pszFile, int cch, IntPtr pfd, uint fFlags);
+    void GetIDList(out IntPtr ppidl);
+    void SetIDList(IntPtr pidl);
+    void GetDescription([Out, MarshalAs(UnmanagedType.LPWStr)] StringBuilder pszName, int cch);
+    void SetDescription([MarshalAs(UnmanagedType.LPWStr)] string pszName);
+    void GetWorkingDirectory([Out, MarshalAs(UnmanagedType.LPWStr)] StringBuilder pszDir, int cch);
+    void SetWorkingDirectory([MarshalAs(UnmanagedType.LPWStr)] string pszDir);
+    void GetArguments([Out, MarshalAs(UnmanagedType.LPWStr)] StringBuilder pszArgs, int cch);
+    void SetArguments([MarshalAs(UnmanagedType.LPWStr)] string pszArgs);
+    void GetHotkey(out short pwHotkey);
+    void SetHotkey(short wHotkey);
+    void GetShowCmd(out int piShowCmd);
+    void SetShowCmd(int iShowCmd);
+    void GetIconLocation([Out, MarshalAs(UnmanagedType.LPWStr)] StringBuilder pszIconPath, int cch, out int piIcon);
+    void SetIconLocation([MarshalAs(UnmanagedType.LPWStr)] string pszIconPath, int iIcon);
+    void SetRelativePath([MarshalAs(UnmanagedType.LPWStr)] string pszPathRel, uint dwReserved);
+    void Resolve(IntPtr hwnd, uint fFlags);
+    void SetPath([MarshalAs(UnmanagedType.LPWStr)] string pszFile);
+}
+
+namespace BubbleSetup
+{
+    public static class Paths
+    {
+        public static string LocalAppData { get { return Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData); } }
+        public static string AppDir { get { return Path.Combine(LocalAppData, "Programs\\冒泡"); } }
+        public static string DataDir { get { return Path.Combine(LocalAppData, "冒泡"); } }
+        public static string Exe { get { return Path.Combine(AppDir, "冒泡.exe"); } }
+        public static string StartMenuLnk { get { return Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "Microsoft\\Windows\\Start Menu\\Programs\\冒泡.lnk"); } }
+        public static string DesktopLnk { get { return Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory), "冒泡.lnk"); } }
+        public const string RunKey = "Software\\Microsoft\\Windows\\CurrentVersion\\Run";
+
+        public static string PayloadDir
+        {
+            get { return Path.Combine(Path.GetDirectoryName(Application.ExecutablePath), "payload"); }
+        }
+
+        public static bool Installed { get { return File.Exists(Exe); } }
+    }
+
+    public static class Ops
+    {
+        public static void KillApp()
+        {
+            string[] names = new string[] { "冒泡", "信息提醒" };
+            for (int i = 0; i < names.Length; i++)
+            {
+                try
+                {
+                    Process[] ps = Process.GetProcessesByName(names[i]);
+                    for (int j = 0; j < ps.Length; j++)
+                    {
+                        try { ps[j].Kill(); ps[j].WaitForExit(3000); } catch { }
+                    }
+                }
+                catch { }
+            }
+            Thread.Sleep(600);
+        }
+
+        public static void MakeShortcut(string lnkPath, string target, string workDir, string desc)
+        {
+            object com = new ShellLinkCoClass();
+            IShellLinkW link = (IShellLinkW)com;
+            link.SetPath(target);
+            link.SetWorkingDirectory(workDir);
+            link.SetIconLocation(target, 0);
+            link.SetDescription(desc);
+            ((System.Runtime.InteropServices.ComTypes.IPersistFile)link).Save(lnkPath, true);
+            Marshal.ReleaseComObject(com);
+        }
+
+        public static void DeleteQuiet(string path)
+        {
+            try
+            {
+                if (Directory.Exists(path)) Directory.Delete(path, true);
+                else if (File.Exists(path)) File.Delete(path);
+            }
+            catch { }
+        }
+
+        public static void WriteDefaultConfig()
+        {
+            string cfgPath = Path.Combine(Paths.DataDir, "config.json");
+            if (File.Exists(cfgPath)) return;   // 老用户配置保留
+            string json = "{\n"
+                + "  \"port\": 8757,\n"
+                + "  \"card_width\": 360,\n"
+                + "  \"card_seconds\": 6,\n"
+                + "  \"max_visible\": 3,\n"
+                + "  \"margin\": 14,\n"
+                + "  \"gap\": 8,\n"
+                + "  \"muted\": false,\n"
+                + "  \"show_sender\": true,\n"
+                + "  \"http\": true,\n"
+                + "  \"screen\": \"primary\",\n"
+                + "  \"wechat_hotkey\": \"Ctrl+Alt+W\",\n"
+                + "  \"qq_hotkey\": \"Ctrl+Alt+Z\",\n"
+                + "  \"wecom_hotkey\": \"Ctrl+O\",\n"
+                + "  \"feishu_hotkey\": \"Ctrl+Shift+W\",\n"
+                + "  \"dingtalk_hotkey\": \"Ctrl+Alt+Shift+W\",\n"
+                + "  \"toast_watch\": true\n"
+                + "}\n";
+            Directory.CreateDirectory(Paths.DataDir);
+            File.WriteAllText(cfgPath, json, new UTF8Encoding(false));
+        }
+    }
+
+    public class SetupForm : Form
+    {
+        private Label lbState, lbStatus, lbHead, lbSub;
+        private Panel track, fill;
+        private Button btnInstall, btnUninstall, btnClose;
+        private CheckBox chkData;
+        private bool busy = false;
+
+        private static readonly Color Accent = Color.FromArgb(47, 123, 246);
+        private static readonly Color TxMain = Color.FromArgb(32, 32, 36);
+        private static readonly Color TxSub = Color.FromArgb(140, 140, 148);
+
+        public SetupForm()
+        {
+            Text = "冒泡 Bubble 1.1.1 安装程序";
+            FormBorderStyle = FormBorderStyle.FixedSingle;
+            MaximizeBox = false;
+            StartPosition = FormStartPosition.CenterScreen;
+            ClientSize = new Size(500, 344);
+            BackColor = Color.White;
+            Font = new Font("Microsoft YaHei UI", 9f);
+            AutoScaleMode = AutoScaleMode.None;
+            try { Icon = Icon.ExtractAssociatedIcon(Application.ExecutablePath); } catch { }
+
+            PictureBox pic = new PictureBox();
+            pic.Bounds = new Rectangle(20, 18, 54, 54);
+            pic.SizeMode = PictureBoxSizeMode.Zoom;
+            try { pic.Image = Icon.ToBitmap(); } catch { }
+            Controls.Add(pic);
+
+            lbHead = new Label();
+            lbHead.Text = "冒泡 Bubble";
+            lbHead.Font = new Font("Microsoft YaHei UI", 14f, FontStyle.Bold);
+            lbHead.ForeColor = TxMain;
+            lbHead.Bounds = new Rectangle(88, 20, 380, 28);
+            Controls.Add(lbHead);
+
+            lbSub = new Label();
+            lbSub.Text = "微信 / 企业微信 / 飞书 / 钉钉 / QQ 消息提醒";
+            lbSub.ForeColor = TxSub;
+            lbSub.Bounds = new Rectangle(90, 50, 380, 20);
+            Controls.Add(lbSub);
+
+            Panel line = new Panel();
+            line.Bounds = new Rectangle(20, 88, 460, 1);
+            line.BackColor = Color.FromArgb(232, 232, 236);
+            Controls.Add(line);
+
+            lbState = new Label();
+            lbState.Bounds = new Rectangle(20, 100, 460, 38);
+            lbState.ForeColor = Color.FromArgb(64, 64, 70);
+            Controls.Add(lbState);
+
+            track = new Panel();
+            track.Bounds = new Rectangle(20, 146, 460, 6);
+            track.BackColor = Color.FromArgb(237, 237, 241);
+            Controls.Add(track);
+
+            fill = new Panel();
+            fill.Bounds = new Rectangle(20, 146, 0, 6);
+            fill.BackColor = Accent;
+            Controls.Add(fill);
+            fill.BringToFront();
+
+            lbStatus = new Label();
+            lbStatus.Bounds = new Rectangle(20, 160, 460, 56);
+            lbStatus.ForeColor = TxSub;
+            Controls.Add(lbStatus);
+
+            chkData = new CheckBox();
+            chkData.Text = "卸载时把配置和历史（config.json、items.json）一起删掉";
+            chkData.Bounds = new Rectangle(20, 226, 460, 24);
+            chkData.ForeColor = Color.FromArgb(96, 96, 104);
+            Controls.Add(chkData);
+
+            btnClose = MakeButton("关闭", 20, 288, false);
+            btnClose.Click += delegate { if (!busy) Close(); };
+            Controls.Add(btnClose);
+
+            btnUninstall = MakeButton("卸载", 256, 288, false);
+            btnUninstall.Click += delegate { StartUninstall(); };
+            Controls.Add(btnUninstall);
+
+            btnInstall = MakeButton("安装", 366, 288, true);
+            btnInstall.Click += delegate { StartInstall(); };
+            Controls.Add(btnInstall);
+
+            CancelButton = btnClose;
+            RefreshState();
+        }
+
+        private Button MakeButton(string text, int x, int y, bool accent)
+        {
+            Button b = new Button();
+            b.Text = text;
+            b.Bounds = new Rectangle(x, y, 94, 34);
+            b.FlatStyle = FlatStyle.Flat;
+            b.FlatAppearance.BorderSize = 1;
+            b.BackColor = accent ? Accent : Color.White;
+            b.ForeColor = accent ? Color.White : Color.FromArgb(48, 48, 54);
+            b.FlatAppearance.BorderColor = accent ? Accent : Color.FromArgb(210, 210, 218);
+            b.Cursor = Cursors.Hand;
+            b.UseVisualStyleBackColor = false;
+            return b;
+        }
+
+        private void RefreshState()
+        {
+            if (Paths.Installed)
+            {
+                lbState.Text = "当前状态：已安装\n程序目录：" + Paths.AppDir;
+            }
+            else
+            {
+                lbState.Text = "当前状态：未安装\n将装到：" + Paths.AppDir;
+            }
+        }
+
+        private void SetProgress(int done, int total)
+        {
+            int w = (int)((long)track.Width * done / total);
+            if (w < 0) w = 0;
+            if (w > track.Width) w = track.Width;
+            fill.Width = w;
+        }
+
+        // 后台线程里跑步骤，UI 用 Invoke 更新
+        private void RunSteps(string[] steps, Action<int> body, string doneText)
+        {
+            busy = true;
+            btnInstall.Enabled = false;
+            btnUninstall.Enabled = false;
+            btnClose.Enabled = false;
+            fill.Width = 0;
+
+            Thread t = new Thread(delegate()
+            {
+                bool ok = true;
+                string err = null;
+                for (int i = 0; i < steps.Length; i++)
+                {
+                    int idx = i;
+                    this.Invoke((MethodInvoker)delegate
+                    {
+                        lbStatus.Text = "[" + (idx + 1) + "/" + steps.Length + "] " + steps[idx];
+                        SetProgress(idx, steps.Length);
+                    });
+                    try { body(i); }
+                    catch (Exception ex) { ok = false; err = ex.Message; break; }
+                    this.Invoke((MethodInvoker)delegate { SetProgress(idx + 1, steps.Length); });
+                }
+                this.Invoke((MethodInvoker)delegate
+                {
+                    busy = false;
+                    btnInstall.Enabled = true;
+                    btnUninstall.Enabled = true;
+                    btnClose.Enabled = true;
+                    RefreshState();
+                    if (!ok)
+                    {
+                        fill.BackColor = Color.FromArgb(214, 71, 71);
+                        lbStatus.Text = "出错了：" + err;
+                        btnClose.Text = "关闭";
+                    }
+                    else
+                    {
+                        fill.BackColor = Color.FromArgb(52, 168, 96);
+                        lbStatus.Text = doneText;
+                        btnClose.Text = "完成";
+                    }
+                });
+            });
+            t.IsBackground = true;
+            t.Start();
+        }
+
+        private void StartInstall()
+        {
+            if (busy) return;
+            if (!File.Exists(Path.Combine(Paths.PayloadDir, "冒泡.exe")))
+            {
+                MessageBox.Show("安装包不完整：这个 exe 旁边缺少 payload\\冒泡.exe。\n请把压缩包整个解压后再运行。", "冒泡", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                return;
+            }
+
+            string[] steps = new string[]
+            {
+                "停止正在运行的冒泡",
+                "复制程序文件",
+                "写入默认配置（已有配置会保留）",
+                "创建开始菜单和桌面快捷方式",
+                "设置开机自启",
+                "启动冒泡"
+            };
+
+            RunSteps(steps, delegate(int i)
+            {
+                switch (i)
+                {
+                    case 0:
+                        Ops.KillApp();
+                        break;
+                    case 1:
+                        Directory.CreateDirectory(Paths.AppDir);
+                        Directory.CreateDirectory(Path.Combine(Paths.AppDir, "icons"));
+                        File.Copy(Path.Combine(Paths.PayloadDir, "冒泡.exe"), Paths.Exe, true);
+                        string iconsSrc = Path.Combine(Paths.PayloadDir, "icons");
+                        if (Directory.Exists(iconsSrc))
+                        {
+                            string[] pngs = Directory.GetFiles(iconsSrc, "*.png");
+                            for (int k = 0; k < pngs.Length; k++)
+                                File.Copy(pngs[k], Path.Combine(Paths.AppDir, "icons", Path.GetFileName(pngs[k])), true);
+                        }
+                        break;
+                    case 2:
+                        Ops.WriteDefaultConfig();
+                        break;
+                    case 3:
+                        Directory.CreateDirectory(Path.GetDirectoryName(Paths.StartMenuLnk));
+                        Ops.MakeShortcut(Paths.StartMenuLnk, Paths.Exe, Paths.AppDir, "冒泡 Bubble · 微信/企业微信/飞书/钉钉/QQ 消息提醒");
+                        Ops.MakeShortcut(Paths.DesktopLnk, Paths.Exe, Paths.AppDir, "冒泡 Bubble");
+                        // 清掉旧名字留下的快捷方式
+                        Ops.DeleteQuiet(Path.Combine(Path.GetDirectoryName(Paths.StartMenuLnk), "信息提醒.lnk"));
+                        Ops.DeleteQuiet(Path.Combine(Path.GetDirectoryName(Paths.DesktopLnk), "信息提醒.lnk"));
+                        break;
+                    case 4:
+                        using (RegistryKey k = Registry.CurrentUser.OpenSubKey(Paths.RunKey, true))
+                        {
+                            if (k != null)
+                            {
+                                k.DeleteValue("InfoAlert", false);
+                                k.SetValue("冒泡", "\"" + Paths.Exe + "\"", RegistryValueKind.String);
+                            }
+                        }
+                        break;
+                    case 5:
+                        Ops.DeleteQuiet(Path.Combine(Paths.LocalAppData, "Programs\\InfoAlert"));
+                        Process.Start(Paths.Exe);
+                        Thread.Sleep(1200);
+                        break;
+                }
+            }, "装完了。托盘里（右下角 ^ 里）会出现「冒泡」图标：\n左键双击看演示卡片，右键「设置…」调宽度和快捷键。");
+        }
+
+        private void StartUninstall()
+        {
+            if (busy) return;
+            if (!Paths.Installed && !Directory.Exists(Paths.DataDir))
+            {
+                MessageBox.Show("没找到已安装的冒泡。", "冒泡", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                return;
+            }
+            if (MessageBox.Show("确定要卸载冒泡吗？", "冒泡", MessageBoxButtons.OKCancel, MessageBoxIcon.Question) != DialogResult.OK)
+                return;
+
+            bool wipeData = chkData.Checked;
+            string[] steps = new string[]
+            {
+                "停止冒泡",
+                "移除开机自启和快捷方式",
+                "删除程序目录",
+                wipeData ? "删除配置和历史" : "保留配置和历史"
+            };
+
+            RunSteps(steps, delegate(int i)
+            {
+                switch (i)
+                {
+                    case 0:
+                        Ops.KillApp();
+                        break;
+                    case 1:
+                        using (RegistryKey k = Registry.CurrentUser.OpenSubKey(Paths.RunKey, true))
+                        {
+                            if (k != null)
+                            {
+                                k.DeleteValue("冒泡", false);
+                                k.DeleteValue("InfoAlert", false);
+                            }
+                        }
+                        Ops.DeleteQuiet(Paths.StartMenuLnk);
+                        Ops.DeleteQuiet(Paths.DesktopLnk);
+                        Ops.DeleteQuiet(Path.Combine(Path.GetDirectoryName(Paths.StartMenuLnk), "信息提醒.lnk"));
+                        Ops.DeleteQuiet(Path.Combine(Path.GetDirectoryName(Paths.DesktopLnk), "信息提醒.lnk"));
+                        break;
+                    case 2:
+                        Ops.DeleteQuiet(Paths.AppDir);
+                        Ops.DeleteQuiet(Path.Combine(Paths.LocalAppData, "Programs\\InfoAlert"));
+                        Thread.Sleep(500);
+                        break;
+                    case 3:
+                        if (wipeData) Ops.DeleteQuiet(Paths.DataDir);
+                        break;
+                }
+            }, wipeData
+                ? "卸载完成，配置和历史也删掉了。"
+                : "卸载完成。配置和历史还留在 " + Paths.DataDir + "，想彻底清掉勾上那个框再点卸载。");
+        }
+    }
+
+    public static class Program
+    {
+        [STAThread]
+        public static void Main()
+        {
+            Application.EnableVisualStyles();
+            Application.SetCompatibleTextRenderingDefault(false);
+            Application.Run(new SetupForm());
+        }
+    }
+}
