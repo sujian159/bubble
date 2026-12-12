@@ -146,7 +146,7 @@ namespace BubbleSetup
 
         public SetupForm()
         {
-            Text = "冒泡 Bubble 2.0.0 安装程序";
+            Text = "冒泡 Bubble 2.1.0 安装程序";
             FormBorderStyle = FormBorderStyle.FixedSingle;
             MaximizeBox = false;
             StartPosition = FormStartPosition.CenterScreen;
@@ -197,7 +197,7 @@ namespace BubbleSetup
 
             // 本次更新说明：装/卸载窗口里直接写清楚这一版新增了什么
             Label lbUpdTitle = new Label();
-            lbUpdTitle.Text = "本次更新 2.0.0";
+            lbUpdTitle.Text = "本次更新 2.1.0";
             lbUpdTitle.Font = new Font("Microsoft YaHei UI", 9f, FontStyle.Bold);
             lbUpdTitle.ForeColor = TxMain;
             lbUpdTitle.Bounds = new Rectangle(20, 196, 460, 20);
@@ -205,10 +205,10 @@ namespace BubbleSetup
 
             string[] notes = new string[]
             {
-                "· 新增底部 Dock 栏：拖 exe / 快捷方式到长条上固定，拖动换位、右键移除",
-                "· 开着的窗口自动排上 Dock，收起、最小化都还在，关掉软件才消失",
-                "· 开始键、此电脑、回收站也能放进来，与应用之间有一条竖线分隔",
-                "· 图标全亮，运行中的下面有白点；可自动隐藏、图标大小 32–72 可调"
+                "· Dock 跟随任务栏：任务栏固定着的和正在跑的应用都会排上来，任务栏上没了就跟着消失",
+                "· Dock 离屏幕底边的距离能调（0–300px，默认 8），想让它悬在任务栏上方就调大",
+                "· 白点判断修正：藏在后台、或开在别的虚拟桌面上的窗口不再误点亮白点",
+                "· 回收站右键清空更稳：先说清里面有几项，清完会复查，清不掉的残留如实说明"
             };
             for (int i = 0; i < notes.Length; i++)
             {
