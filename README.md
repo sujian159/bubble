@@ -27,7 +27,7 @@ Windows 的消息提醒一直是个老大难：微信、企业微信、飞书、
 
 ## 怎么装
 
-1. 到 [Releases](https://github.com/sujian159/bubble/releases/latest) 下载 `bubble-2.5.2.zip` 并解压
+1. 到 [Releases](https://github.com/sujian159/bubble/releases/latest) 下载 `bubble-2.5.3.zip` 并解压
 2. 双击 `冒泡安装程序.exe`，在弹出的窗口里点「安装」——会装到 `%LOCALAPPDATA%\Programs\冒泡`，建好桌面和开始菜单快捷方式，并加开机自启（压缩包要整个解压，程序依赖同目录的 `payload` 文件夹）
 3. 装完托盘里就有「冒泡」图标，双击 exe 或点托盘菜单「设置…」可以调参数
 4. 不想要了，双击 `冒泡安装程序.exe` 点「卸载」，确认即可（配置默认保留在 `%LOCALAPPDATA%\冒泡`，勾上「卸载时把配置和历史一起删掉」就会一并清掉）

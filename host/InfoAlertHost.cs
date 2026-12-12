@@ -1187,8 +1187,6 @@ namespace InfoAlert
         private Bitmap frost;
 
         private Font fApp, fTitle, fBody, fTime, fClose;
-        private static readonly Color DarkBg = Color.FromArgb(244, 32, 32, 36);
-        private static readonly Color LightBg = Color.FromArgb(246, 250, 250, 251);
 
         public ToastForm(AlertItem it, Config cfg, IntPtr hwnd, string exe, int index)
         {
@@ -4826,7 +4824,7 @@ while ($true) {
             }
 
             Label ver = new Label();
-            ver.Text = "v2.5.2";
+            ver.Text = "v2.5.3";
             ver.Font = new Font("Microsoft YaHei UI", 7.5f);
             ver.ForeColor = Color.FromArgb(165, 165, 172);
             ver.Bounds = new Rectangle(16, 572, 100, 16);
@@ -4968,7 +4966,7 @@ while ($true) {
             Panel p = NewPage("关于");
 
             Card card = NewCard(p, 54, 186);
-            card.Controls.Add(RowTitle("冒泡 2.5.2", 18, 16));
+            card.Controls.Add(RowTitle("冒泡 2.5.3", 18, 16));
 
             Label d = RowDesc("微信、企业微信、飞书、钉钉、QQ 来消息时，右上角弹一张卡，点一下就把窗口叫出来；屏幕底部还有一条 Dock 栏，列着正在运行的这几家，点图标一样能唤起。（本APP借鉴了岛仔，纯自己做的玩的，不喜勿喷，谢谢！！！）", 18, 42);
             d.Width = 420;
@@ -5961,10 +5959,10 @@ while ($true) {
             });
             menu.Items.Add("清空历史", null, delegate { Post(delegate { Store.Clear(); }); });
             menu.Items.Add(new ToolStripSeparator());
-            menu.Items.Add("关于 冒泡 2.5.2", null, delegate
+            menu.Items.Add("关于 冒泡 2.5.3", null, delegate
             {
                 MessageBox.Show(
-                    "冒泡 2.5.2\n\n右上角 macOS 风格卡片通知，屏幕底部还有一条 Dock 栏。\n支持微信、企业微信、飞书、钉钉、QQ。\n配置目录：" + Config.Dir,
+                    "冒泡 2.5.3\n\n右上角 macOS 风格卡片通知，屏幕底部还有一条 Dock 栏。\n支持微信、企业微信、飞书、钉钉、QQ。\n配置目录：" + Config.Dir,
                     "冒泡", MessageBoxButtons.OK, MessageBoxIcon.Information);
             });
             menu.Items.Add("退出", null, delegate
