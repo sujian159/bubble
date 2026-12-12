@@ -138,6 +138,7 @@ namespace BubbleSetup
         private Panel track, fill;
         private Button btnInstall, btnUninstall, btnClose;
         private CheckBox chkData;
+        private Panel scrollPanel;
         private bool busy = false;
 
         private static readonly Color Accent = Color.FromArgb(47, 123, 246);
@@ -146,11 +147,11 @@ namespace BubbleSetup
 
         public SetupForm()
         {
-            Text = "冒泡 Bubble 2.1.0 安装程序";
+            Text = "冒泡 Bubble 2.5.2 安装程序";
             FormBorderStyle = FormBorderStyle.FixedSingle;
             MaximizeBox = false;
             StartPosition = FormStartPosition.CenterScreen;
-            ClientSize = new Size(500, 386);
+            ClientSize = new Size(500, 520);
             BackColor = Color.White;
             Font = new Font("Microsoft YaHei UI", 9f);
             AutoScaleMode = AutoScaleMode.None;
@@ -197,7 +198,7 @@ namespace BubbleSetup
 
             // 本次更新说明：装/卸载窗口里直接写清楚这一版新增了什么
             Label lbUpdTitle = new Label();
-            lbUpdTitle.Text = "本次更新 2.1.0";
+            lbUpdTitle.Text = "本次更新 2.5.2";
             lbUpdTitle.Font = new Font("Microsoft YaHei UI", 9f, FontStyle.Bold);
             lbUpdTitle.ForeColor = TxMain;
             lbUpdTitle.Bounds = new Rectangle(20, 196, 460, 20);
@@ -205,36 +206,54 @@ namespace BubbleSetup
 
             string[] notes = new string[]
             {
-                "· Dock 跟随任务栏：任务栏固定着的和正在跑的应用都会排上来，任务栏上没了就跟着消失",
-                "· Dock 离屏幕底边的距离能调（0–300px，默认 8），想让它悬在任务栏上方就调大",
-                "· 白点判断修正：藏在后台、或开在别的虚拟桌面上的窗口不再误点亮白点",
-                "· 回收站右键清空更稳：先说清里面有几项，清完会复查，清不掉的残留如实说明"
+                "· 安装程序本身修好了：更新说明改成可滚动、自动换行，按钮不再被文字压住",
+                "· 最大化或全屏时 Dock 自动收起：窗口铺满整屏、底边不留缝，鼠标贴底边才滑出，挪开再收起",
+                "· 修掉最大化时底下露一截：过去被 Dock 顶在半空的窗口，现在会补满整屏",
+                "· 修掉资源管理器图标偏小的问题，和其他图标一样大",
+                "· Dock 系统项里新增「文件资源管理器」：点一下开窗口，再点收起",
+                "· Dock 上新增齿轮图标，点一下直接打开设置页",
+                "· 新增「隐藏任务栏」开关（Dock 设置页）：任务栏收起来只留 Dock，取消或退出时自动放回",
+                "· 修掉「最大化后缩不回窗口」：铺满时保持最大化状态，点还原仍能回到原来的大小",
+                "· 全屏下不给「永久固定显示」的开关，只能贴边唤出；Dock 也不再遮挡窗口（登记成系统应用栏）",
+                "· 自动隐藏和全屏时不占桌面空间，退出全屏自动恢复常显",
+                "· 上版的跟随任务栏、离底边距离可调、白点判断、回收站清空更稳，都还在"
             };
+            Panel scroll = new Panel();
+            scroll.Bounds = new Rectangle(16, 218, 468, 190);
+            scroll.AutoScroll = true;
+            scroll.BackColor = Color.White;
+            Controls.Add(scroll);
+            scrollPanel = scroll;
+
+            int yy = 2;
             for (int i = 0; i < notes.Length; i++)
             {
                 Label ln = new Label();
-                ln.AutoSize = false;
+                ln.AutoSize = true;
+                ln.MaximumSize = new Size(428, 0);
                 ln.Text = notes[i];
+                ln.Font = new Font("Microsoft YaHei UI", 8.5f);
                 ln.ForeColor = Color.FromArgb(96, 96, 104);
-                ln.Bounds = new Rectangle(24, 220 + i * 20, 466, 19);
-                Controls.Add(ln);
+                ln.Location = new Point(4, yy);
+                scroll.Controls.Add(ln);
+                yy += ln.PreferredHeight + 5;
             }
 
             chkData = new CheckBox();
             chkData.Text = "卸载时把配置和历史（config.json、items.json）一起删掉";
-            chkData.Bounds = new Rectangle(20, 308, 460, 24);
+            chkData.Bounds = new Rectangle(20, 432, 460, 24);
             chkData.ForeColor = Color.FromArgb(96, 96, 104);
             Controls.Add(chkData);
 
-            btnClose = MakeButton("关闭", 20, 340, false);
+            btnClose = MakeButton("关闭", 20, 466, false);
             btnClose.Click += delegate { if (!busy) Close(); };
             Controls.Add(btnClose);
 
-            btnUninstall = MakeButton("卸载", 256, 340, false);
+            btnUninstall = MakeButton("卸载", 256, 466, false);
             btnUninstall.Click += delegate { StartUninstall(); };
             Controls.Add(btnUninstall);
 
-            btnInstall = MakeButton("安装", 366, 340, true);
+            btnInstall = MakeButton("安装", 366, 466, true);
             btnInstall.Click += delegate { StartInstall(); };
             Controls.Add(btnInstall);
 
@@ -257,6 +276,11 @@ namespace BubbleSetup
             return b;
         }
 
+        protected override void OnShown(EventArgs e)
+        {
+            base.OnShown(e);
+            if (scrollPanel != null) scrollPanel.AutoScrollPosition = new Point(0, 0);
+        }
         private void RefreshState()
         {
             if (Paths.Installed)

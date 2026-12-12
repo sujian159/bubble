@@ -34,3 +34,6 @@ assets/logo-1024.png
 *.bak2
 assets/bubble*-1024.png
 assets/*-2048.png
+
+# 本地备份
+*.before-*

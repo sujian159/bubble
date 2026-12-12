@@ -140,6 +140,7 @@ namespace InfoAlert
         public bool DockAutoHide = false;          // 鼠标移开自动收起
         public bool DockAuto = true;               // 打开的应用自动进 Dock，关掉窗口就消失
         public int DockBottom = 8;                 // Dock 离屏幕底边留多少（px）
+        public bool DockHideTaskbar = false;       // 把 Windows 任务栏收起来，只留 Dock
         public List<string> DockPins = new List<string>(); // 用户拖进 Dock 的 exe（顺序即显示顺序）
 
         public static string Dir
@@ -182,6 +183,7 @@ namespace InfoAlert
                         c.DockAutoHide = Js.GetBool(d, "dock_autohide", c.DockAutoHide);
                         c.DockAuto = Js.GetBool(d, "dock_auto", c.DockAuto);
             c.DockBottom = (int)Js.GetNum(d, "dock_bottom", c.DockBottom);
+            c.DockHideTaskbar = Js.GetBool(d, "dock_hide_taskbar", c.DockHideTaskbar);
                         string pins = Js.Get(d, "dock_pins");
                         if (pins != null && pins.Length > 0)
                         {
@@ -248,6 +250,7 @@ namespace InfoAlert
                     + "  \"dock_autohide\": " + (DockAutoHide ? "true" : "false") + ",\n"
                     + "  \"dock_auto\": " + (DockAuto ? "true" : "false") + ",\n"
                     + "  \"dock_bottom\": " + DockBottom + ",\n"
+                    + "  \"dock_hide_taskbar\": " + (DockHideTaskbar ? "true" : "false") + ",\n"
                     + "  \"dock_pins\": " + Js.Str(string.Join("\n", DockPins.ToArray())) + "\n"
                     + "}\n";
                 File.WriteAllText(ConfigPath, json, new UTF8Encoding(false));
@@ -524,6 +527,26 @@ namespace InfoAlert
         [StructLayout(LayoutKind.Sequential)]
         public struct RECT { public int Left, Top, Right, Bottom; }
 
+        // 系统应用栏（AppBar）：把自己占的那一条从桌面工作区里扣掉，
+        // 窗口最大化时就会自动避开，不会被 Dock 盖住
+        [StructLayout(LayoutKind.Sequential)]
+        public struct APPBARDATA
+        {
+            public int cbSize;
+            public IntPtr hWnd;
+            public uint uCallbackMessage;
+            public uint uEdge;
+            public RECT rc;
+            public IntPtr lParam;
+        }
+        [DllImport("shell32.dll")]
+        public static extern IntPtr SHAppBarMessage(uint dwMessage, ref APPBARDATA pData);
+        public const uint ABM_NEW = 0;
+        public const uint ABM_REMOVE = 1;
+        public const uint ABM_QUERYPOS = 2;
+        public const uint ABM_SETPOS = 3;
+        public const uint ABE_BOTTOM = 3;
+
         // 按标题找一个资源管理器窗口（此电脑 / 回收站）。不看前台：点 Dock 的瞬间前台会被 Dock 自己抢走
         public static IntPtr FindExplorerWindow(string keyword)
         {
@@ -704,6 +727,8 @@ namespace InfoAlert
                 try
                 {
                     if (appKey == "sp:start") sp = Prep(StartGlyph(size * 2), size, radius);
+                    else if (appKey == "sp:settings") sp = Prep(GearGlyph(size * 2), size, radius);
+                    else if (appKey == "sp:explorer") sp = Prep(ExplorerGlyph(size * 2), size, radius);
                     else
                     {
                         string shellPath = appKey.StartsWith("sp:computer", StringComparison.Ordinal)
@@ -882,6 +907,75 @@ namespace InfoAlert
                         using (GraphicsPath gp = RoundF(x, y, cell, cell, rad)) g.FillPath(br, gp);
                     }
                 }
+            }
+            return b;
+        }
+
+        // 文件资源管理器：黄色文件夹（explorer.exe 抠不出图标，自己画一个）
+        private static Bitmap ExplorerGlyph(int size)
+        {
+            Bitmap b = new Bitmap(size, size, PixelFormat.Format32bppPArgb);
+            using (Graphics g = Graphics.FromImage(b))
+            {
+                g.SmoothingMode = SmoothingMode.AntiAlias;
+                g.Clear(Color.Transparent);
+                float x = size * 0.045f;
+                float w = size * 0.91f;
+                float y = size * 0.225f;
+                float h = size * 0.575f;
+                // 后面的标签页
+                using (GraphicsPath tab = RoundF(x, y - size * 0.11f, w * 0.46f, size * 0.22f, size * 0.055f))
+                using (SolidBrush tb = new SolidBrush(Color.FromArgb(255, 214, 168, 66)))
+                    g.FillPath(tb, tab);
+                // 文件夹主体
+                using (GraphicsPath body = RoundF(x, y, w, h, size * 0.075f))
+                using (LinearGradientBrush bg = new LinearGradientBrush(new RectangleF(x, y, w, h),
+                    Color.FromArgb(255, 250, 200, 92), Color.FromArgb(255, 233, 168, 48), LinearGradientMode.Vertical))
+                    g.FillPath(bg, body);
+                // 前唇（亮一点，做出分层感）
+                using (GraphicsPath lip = RoundF(x, y + h * 0.34f, w, h * 0.66f, size * 0.06f))
+                using (LinearGradientBrush lb = new LinearGradientBrush(new RectangleF(x, y + h * 0.34f, w, h * 0.66f),
+                    Color.FromArgb(255, 255, 219, 128), Color.FromArgb(255, 244, 182, 60), LinearGradientMode.Vertical))
+                    g.FillPath(lb, lip);
+            }
+            return b;
+        }
+
+        // 设置齿轮：8 个齿 + 圆环 + 中心孔，自己画，不依赖系统图标
+        private static Bitmap GearGlyph(int size)
+        {
+            Bitmap b = new Bitmap(size, size, PixelFormat.Format32bppPArgb);
+            using (Graphics g = Graphics.FromImage(b))
+            {
+                g.SmoothingMode = SmoothingMode.AntiAlias;
+                g.Clear(Color.Transparent);
+                float cx = size / 2f, cy = size / 2f;
+                float rBody = size * 0.29f;
+                float rOut = size * 0.42f;
+                int teeth = 8;
+                using (SolidBrush br = new SolidBrush(Color.FromArgb(255, 84, 94, 110)))
+                {
+                    for (int i = 0; i < teeth; i++)
+                    {
+                        double a = Math.PI * 2 * i / teeth;
+                        float mid = (rBody + rOut) / 2f;
+                        float tx = (float)(cx + Math.Cos(a) * mid);
+                        float ty = (float)(cy + Math.Sin(a) * mid);
+                        float tw = size * 0.17f;
+                        using (GraphicsPath gp = RoundF(tx - tw / 2, ty - tw / 2, tw, tw, size * 0.035f))
+                            g.FillPath(br, gp);
+                    }
+                    using (GraphicsPath cp = new GraphicsPath())
+                    {
+                        cp.AddEllipse(cx - rBody, cy - rBody, rBody * 2, rBody * 2);
+                        g.FillPath(br, cp);
+                    }
+                }
+                float hole = size * 0.115f;
+                g.CompositingMode = CompositingMode.SourceCopy;
+                using (SolidBrush clear = new SolidBrush(Color.Transparent))
+                    g.FillEllipse(clear, cx - hole, cy - hole, hole * 2, hole * 2);
+                g.CompositingMode = CompositingMode.SourceOver;
             }
             return b;
         }
@@ -2375,6 +2469,8 @@ public static void Activate(AlertItem item, IntPtr hwnd, string exe)
         public const string SPEC_START = "::start";
         public const string SPEC_COMPUTER = "::computer";
         public const string SPEC_RECYCLE = "::recyclebin";
+        public const string SPEC_SETTINGS = "::settings";
+        public const string SPEC_EXPLORER = "::explorer";
 
         public static bool IsSpecial(string pin)
         {
@@ -2395,6 +2491,8 @@ public static void Activate(AlertItem item, IntPtr hwnd, string exe)
                 m.Key = "sp:recycle:" + (RecycleEmpty() ? "empty" : "full");
                 m.Name = "回收站";
             }
+            else if (q == SPEC_SETTINGS) { m.Key = "sp:settings"; m.Name = "设置"; }
+            else if (q == SPEC_EXPLORER) { m.Key = "sp:explorer"; m.Name = "文件资源管理器"; }
             else { m.Key = "sp:unknown"; m.Name = "系统项"; }
             return m;
         }
@@ -2512,6 +2610,12 @@ public static void Activate(AlertItem item, IntPtr hwnd, string exe)
         private bool autoHide;
         private int bottomGap = 8;   // Dock 离屏幕底边留多少
         private int baseY;
+        private bool appBarOn;      // 是否已经把自己登记成系统应用栏
+        private int appBarBottom;   // 应用栏占据区的底边，变了才写日志
+        private bool fullscreenNow; // 当前是不是有全屏窗口（全屏时 Dock 一律收起，只靠贴边唤出）
+        private IntPtr fsHwnd = IntPtr.Zero;  // 认住的那个全屏窗口，防止释放应用栏的瞬间来回翻转
+        private bool hideTaskbar;            // 设置里勾了「隐藏任务栏」
+        private int taskbarTick;             // 守护计数：隔几拍确认任务栏还藏着
         private ContextMenuStrip menu;
         private Config cfgRef;
         private int pressIndex = -1;
@@ -2525,6 +2629,7 @@ public static void Activate(AlertItem item, IntPtr hwnd, string exe)
         {
             size = Math.Max(32, Math.Min(72, cfg.DockSize));
             autoHide = cfg.DockAutoHide;
+            hideTaskbar = cfg.DockHideTaskbar;
             bottomGap = Math.Max(0, Math.Min(300, cfg.DockBottom));
             cfgRef = cfg;
 
@@ -2575,6 +2680,16 @@ public static void Activate(AlertItem item, IntPtr hwnd, string exe)
         {
             base.OnHandleCreated(e);
             try { Native.DragAcceptFiles(Handle, true); } catch { }
+        }
+
+        // 构造里排过一次布局，那会儿窗口句柄还没建，登记不了应用栏，
+        // 真正显示出来之后再补一次
+        protected override void OnShown(EventArgs e)
+        {
+            base.OnShown(e);
+            try { Relayout(); } catch (Exception ex) { Log.Write("Dock 首次布局失败：" + ex.Message); }
+            if (hideTaskbar) SetTaskbar(false);
+            else SetTaskbar(true);   // 上次可能被强杀、任务栏没来得及放回来，顺手恢复
         }
 
         // 资源管理器拖文件过来走的是老式 WM_DROPFILES；OLE 那条路在上面 AllowDrop 里
@@ -2633,7 +2748,7 @@ public static void Activate(AlertItem item, IntPtr hwnd, string exe)
                 try
                 {
                     kick.Stop(); kick.Dispose();
-                    Render(); ApplyWindow();
+                    Relayout();
                     Log.Write("Dock 补画完成 " + Width + "x" + Height + " 可见=" + Visible);
                 }
                 catch (Exception ex) { Log.Write("Dock 补画失败：" + ex.Message); }
@@ -2645,6 +2760,8 @@ public static void Activate(AlertItem item, IntPtr hwnd, string exe)
         {
             // 先把自己藏起来：紧接着新建的那条 Dock 要抓「自己身后」的桌面，
             // 不藏的话会把旧 Dock 一起抓进去，毛玻璃底就带着上一层图标的残影。
+            if (hideTaskbar) { hideTaskbar = false; SetTaskbar(true); }
+            RemoveAppBar();   // 关掉前先把占的工作区还回去
             try { Visible = false; } catch { }
             try { if (poll != null) { poll.Stop(); poll.Dispose(); poll = null; } } catch { }
             try { if (track != null) { track.Stop(); track.Dispose(); track = null; } } catch { }
@@ -2692,7 +2809,7 @@ public static void Activate(AlertItem item, IntPtr hwnd, string exe)
             bool sizeDirty = Bounds.Width != wantW || Bounds.Height != wantH;
             if (sizeDirty) Relayout();
             else if (changed) { Render(); ApplyWindow(); }
-            if (autoHide && !Visible) return;
+            if ((autoHide || fullscreenNow) && !Visible) return;
             if (!Visible) Visible = true;
         }
 
@@ -2701,12 +2818,87 @@ public static void Activate(AlertItem item, IntPtr hwnd, string exe)
             int n = entries.Count;
             int h = n == 0 ? 40 : (int)(size * 1.5) + dotBand + padBottom;
             int w = n == 0 ? 208 : Math.Max(150, outer * 2 + n * size + Math.Max(0, n - 1) * gap);
-            Rectangle wa = Screen.PrimaryScreen.WorkingArea;
-            baseY = wa.Bottom - h - bottomGap;
-            Bounds = new Rectangle(wa.Left + (wa.Width - w) / 2, baseY, w, h);
+            // 定位一律按整块屏幕算：登记应用栏之后 WorkingArea 会变小，
+            // 再拿 WorkingArea 去算就会越算越高
+            Rectangle sb = Screen.PrimaryScreen.Bounds;
+            int availBottom;
+            if (autoHide || fullscreenNow || hideTaskbar)
+            {
+                // 自动隐藏、全屏、或者任务栏被藏起来时不占地方：
+                // 后两种情况下 Dock 要能贴着屏幕最底边，所以按屏幕底算
+                // （任务栏藏了但系统还替它占着 42px，登记应用栏只会被顶到半空）
+                RemoveAppBar();
+                availBottom = (fullscreenNow || hideTaskbar) ? sb.Bottom : Screen.PrimaryScreen.WorkingArea.Bottom;
+            }
+            else availBottom = ReserveAppBar(h);
+            baseY = availBottom - h - bottomGap;
+            if (baseY < sb.Top) baseY = sb.Top;
+            Bounds = new Rectangle(sb.Left + (sb.Width - w) / 2, baseY, w, h);
             CaptureBackdrop();
             Render();
             ApplyWindow();
+        }
+
+        // 把 Dock 占的这条登记成系统应用栏：工作区随之缩小，
+        // 窗口最大化就不压在 Dock 上了
+        private int ReserveAppBar(int h)
+        {
+            Rectangle sb = Screen.PrimaryScreen.Bounds;
+            try
+            {
+                if (!IsHandleCreated) return sb.Bottom;
+                Native.APPBARDATA abd = new Native.APPBARDATA();
+                abd.cbSize = Marshal.SizeOf(typeof(Native.APPBARDATA));
+                abd.hWnd = Handle;
+                if (!appBarOn)
+                {
+                    Native.SHAppBarMessage(Native.ABM_NEW, ref abd);
+                    appBarOn = true;
+                }
+                int want = h + Math.Max(0, bottomGap);
+                abd.uEdge = Native.ABE_BOTTOM;
+                abd.rc.Left = sb.Left;
+                abd.rc.Right = sb.Right;
+                abd.rc.Top = sb.Bottom - want;
+                abd.rc.Bottom = sb.Bottom;
+                Native.SHAppBarMessage(Native.ABM_QUERYPOS, ref abd);   // 让开任务栏和其它应用栏
+                if (hideTaskbar && abd.rc.Bottom < sb.Bottom)
+                {
+                    // 任务栏被藏起来了，系统却还替它占着 42px：这时候再按它让位，
+                    // Dock 会被顶到半空、下面留一截空桌面，所以直接按屏幕最底边算
+                    abd.rc.Bottom = sb.Bottom;
+                }
+                if (abd.rc.Bottom - abd.rc.Top < want) abd.rc.Top = abd.rc.Bottom - want;
+                abd.rc.Left = sb.Left;
+                abd.rc.Right = sb.Right;
+                Native.SHAppBarMessage(Native.ABM_SETPOS, ref abd);
+                if (abd.rc.Bottom != appBarBottom)
+                {
+                    appBarBottom = abd.rc.Bottom;
+                    Log.Write("Dock 应用栏已登记，底边=" + abd.rc.Bottom + "，桌面工作区已让它让出 " + want + "px");
+                }
+                return abd.rc.Bottom;
+            }
+            catch (Exception ex)
+            {
+                Log.Write("Dock 应用栏登记失败：" + ex.Message);
+                return sb.Bottom;
+            }
+        }
+
+        private void RemoveAppBar()
+        {
+            if (!appBarOn) return;
+            try
+            {
+                Native.APPBARDATA abd = new Native.APPBARDATA();
+                abd.cbSize = Marshal.SizeOf(typeof(Native.APPBARDATA));
+                abd.hWnd = Handle;
+                Native.SHAppBarMessage(Native.ABM_REMOVE, ref abd);
+            }
+            catch { }
+            appBarOn = false;
+            Log.Write("Dock 应用栏已释放");
         }
 
         // 抓一次自己身后那块桌面，模糊后当毛玻璃底
@@ -3132,6 +3324,39 @@ public static void Activate(AlertItem item, IntPtr hwnd, string exe)
                         return;
                     }
 
+                    if (q == DockScan.SPEC_EXPLORER)
+                    {
+                        // 已经开着资源管理器窗口就收起来，没开就开一个
+                        IntPtr ew = IntPtr.Zero;
+                        Native.EnumWindows(delegate(IntPtr h, IntPtr l)
+                        {
+                            if (!Native.IsWindowVisible(h)) return true;
+                            string c = Native.ClassName(h);
+                            if (c != "CabinetWClass" && c != "ExploreWClass") return true;
+                            if (Native.IsIconic(h)) return true;
+                            ew = h;
+                            return false;
+                        }, IntPtr.Zero);
+                        if (ew != IntPtr.Zero)
+                        {
+                            Native.ShowWindow(ew, 6);        // SW_MINIMIZE
+                            Thread.Sleep(140);
+                            if (!Native.IsIconic(ew)) Native.ShowWindow(ew, 6);
+                            Log.Write("Dock 系统项收回：文件资源管理器");
+                            return;
+                        }
+                        Process.Start("explorer.exe");   // 不带参数，按系统默认开（Win11 是「主页」），跟任务栏那个图标一致
+                        Log.Write("Dock 系统项打开：文件资源管理器");
+                        return;
+                    }
+
+                    if (q == DockScan.SPEC_SETTINGS)
+                    {
+                        Program.Post(delegate { Program.OpenSettings(); });
+                        Log.Write("Dock 系统项：打开设置");
+                        return;
+                    }
+
                     string folder = q == DockScan.SPEC_COMPUTER
                         ? "::{20D04FE0-3AEA-1069-A2D8-08002B30309D}"
                         : "shell:RecycleBinFolder";
@@ -3483,20 +3708,172 @@ public static void Activate(AlertItem item, IntPtr hwnd, string exe)
             catch { return false; }
         }
 
+        // 有没有占满屏幕的窗口（最大化、视频全屏、F11、游戏、PPT 放映）
+        // 登记了应用栏之后，普通最大化窗口的底边会停在 Dock 上方，
+        // 只有真全屏的才铺满整块屏幕，所以「有窗口铺满整屏」就是全屏的判据
+        private bool IsAnyFullscreen()
+        {
+            Rectangle sb = Screen.PrimaryScreen.Bounds;
+            Rectangle wa = Screen.PrimaryScreen.WorkingArea;
+            bool found = false;
+            IntPtr hit = IntPtr.Zero;
+            try
+            {
+                Native.EnumWindows(delegate(IntPtr h, IntPtr l)
+                {
+                    try
+                    {
+                        if (!Native.IsWindowVisible(h)) return true;
+                        if (IsSelfWindow(h)) return true;
+                        int cloaked;
+                        if (Native.DwmGetWindowAttribute(h, 14, out cloaked, 4) == 0 && cloaked != 0) return true;
+                        Native.RECT rc;
+                        if (!Native.GetWindowRect(h, out rc)) return true;
+                        StringBuilder cn = new StringBuilder(64);
+                        Native.GetClassName(h, cn, cn.Capacity);
+                        string cls = cn.ToString();
+                        if (cls == "Progman" || cls == "WorkerW" || cls == "Shell_TrayWnd" || cls == "Shell_SecondaryTrayWnd") return true;
+
+                        // 一、真全屏：直接铺满整块屏幕（视频、游戏、浏览器 F11）
+                        bool coversScreen = rc.Left <= sb.Left + 8 && rc.Top <= sb.Top + 8
+                            && rc.Right >= sb.Right - 8 && rc.Bottom >= sb.Bottom - 8;
+                        // 二、铺满整个工作区的窗口（最大化，或者按工作区实现的全屏）。
+                        //    这类窗口被我们自己的应用栏顶着，底下必然露一截，
+                        //    所以一并按「占满屏幕」处理：让出应用栏、把它补到整屏、Dock 收起
+                        bool coversWork = rc.Left <= wa.Left + 8 && rc.Top <= wa.Top + 8
+                            && rc.Right >= wa.Right - 8 && rc.Bottom >= wa.Bottom - 8;
+                        if (coversScreen || coversWork)
+                        {
+                            found = true;
+                            hit = h;
+                            return false;
+                        }
+                        return true;
+                    }
+                    catch { return true; }
+                }, IntPtr.Zero);
+            }
+            catch { }
+            if (found) { fsHwnd = hit; return true; }
+
+            // 释放应用栏那一下工作区会变大，窗口要等系统的重排才跟上，
+            // 中间这一两轮会「看起来不再全屏」，所以认住刚才那个窗口别来回翻
+            if (fsHwnd != IntPtr.Zero)
+            {
+                if (Native.IsWindow(fsHwnd) && Native.IsWindowVisible(fsHwnd))
+                {
+                    Native.RECT r2;
+                    if (Native.GetWindowRect(fsHwnd, out r2) && (r2.Bottom - r2.Top) >= (int)(sb.Height * 0.85)) return true;
+                }
+                fsHwnd = IntPtr.Zero;
+            }
+            return false;
+        }
+
+        // 有的应用把「全屏」实现成按工作区最大化，应用栏一放开它自己不会变大，
+        // 底下就露一截桌面。这里让它按放开应用栏之后的整块屏幕重排一次。
+        // 关键：最大化窗口必须保持「最大化」状态——早前用 SetWindowPos 把它改成普通窗口，
+        // 标题栏被顶到屏幕外、还原按钮失效，用户就再也缩不回小窗口了
+        private void StretchToScreen(IntPtr h)
+        {
+            if (h == IntPtr.Zero || !Native.IsWindow(h)) return;
+            try
+            {
+                Rectangle sb = Screen.PrimaryScreen.Bounds;
+                Native.RECT rc;
+                if (!Native.GetWindowRect(h, out rc)) return;
+                bool already = rc.Left <= sb.Left && rc.Top <= sb.Top && rc.Right >= sb.Right && rc.Bottom >= sb.Bottom;
+                if (already) return;
+                int st = Native.GetWindowLong(h, -16);
+                string before = (rc.Right - rc.Left) + "x" + (rc.Bottom - rc.Top);
+                if ((st & 0x01000000) != 0)
+                {
+                    // 已最大化：再最大化一次让系统按新工作区重算
+                    Native.ShowWindow(h, 3);
+                    Native.RECT r2;
+                    bool ok = Native.GetWindowRect(h, out r2) && r2.Bottom >= sb.Bottom - 2 && r2.Right >= sb.Right - 2;
+                    if (!ok)
+                    {
+                        // 系统没跟上就恢复再最大化（仍然保持最大化状态，还原按钮照常可用）
+                        Native.ShowWindow(h, 9);
+                        Native.ShowWindow(h, 3);
+                    }
+                    Log.Write("最大化窗口已按整屏重排 " + sb.Width + "x" + sb.Height + "（原 " + before + "，仍是最大化状态）");
+                }
+                else if ((st & 0x00C00000) == 0)
+                {
+                    // 无边框真全屏（视频、游戏、F11）没有「还原」概念，直接铺满即可
+                    Native.SetWindowPos(h, IntPtr.Zero, sb.Left, sb.Top, sb.Width, sb.Height, 0x0004 | 0x0010 | 0x0400);
+                    Log.Write("全屏窗口已铺满整屏 " + sb.Width + "x" + sb.Height + "（原 " + before + "）");
+                }
+                else
+                {
+                    // 带标题栏的普通窗口：可能是用户自己拉大的，别去改它的尺寸，
+                    // 一动就会把「还原」的位置也改掉，用户就缩不回去了
+                    Log.Write("普通窗口铺满工作区，保持原样不动（" + before + "）");
+                }
+            }
+            catch (Exception ex) { Log.Write("全屏重排失败：" + ex.Message); }
+        }
         private void Track()
         {
-            if (!autoHide) { if (!Visible && entries.Count > 0) Visible = true; return; }
-            Rectangle wa = Screen.PrimaryScreen.WorkingArea;
+            // 全屏时 Dock 一律收起来，只能把鼠标挪到屏幕底边把它唤出来，
+            // 不给「全屏下永久固定显示」这种选项
+            bool full = IsAnyFullscreen();
+            if (full != fullscreenNow)
+            {
+                fullscreenNow = full;
+                Log.Write("Dock 占满模式：" + (full ? "进入，自动收起，鼠标贴底边唤出" : "退出，恢复常显"));
+                try { Relayout(); } catch { }
+                if (full)
+                {
+                    try { Visible = false; } catch { }
+                    StretchToScreen(fsHwnd);
+                }
+            }
+            if (!autoHide && !fullscreenNow) { if (!Visible && entries.Count > 0) Visible = true; return; }
+            Rectangle sb = Screen.PrimaryScreen.Bounds;
             Point p = Cursor.Position;
             int revealH = Math.Max(44, Height + bottomGap + 12);
-            Rectangle reveal = new Rectangle(Left - 30, wa.Bottom - revealH, Width + 60, revealH);
+            Rectangle reveal = new Rectangle(Left - 40, sb.Bottom - revealH, Width + 80, revealH);
             bool near = reveal.Contains(p);
             if (near && !Visible && entries.Count > 0) { Visible = true; ApplyWindow(); }
             else if (!near && Visible && !Bounds.Contains(p)) Visible = false;
+
+            // 资源管理器重启之类会把任务栏放回来，隔三秒确认一次
+            if (hideTaskbar && ++taskbarTick >= 20) { taskbarTick = 0; EnsureTaskbarHidden(); }
+        }
+
+        // 任务栏藏起来：Shell_TrayWnd 就是 Windows 底部那条
+        private void SetTaskbar(bool show)
+        {
+            try
+            {
+                IntPtr tray = Native.FindWindow("Shell_TrayWnd", null);
+                if (tray == IntPtr.Zero) { Log.Write("任务栏窗口没找到，跳过隐藏"); return; }
+                Native.ShowWindowAsync(tray, show ? 5 : 0);   // SW_SHOW / SW_HIDE
+                Log.Write(show ? "任务栏已恢复显示" : "任务栏已隐藏，只留 Dock");
+            }
+            catch (Exception ex) { Log.Write("任务栏切换失败：" + ex.Message); }
+        }
+
+        private void EnsureTaskbarHidden()
+        {
+            try
+            {
+                IntPtr tray = Native.FindWindow("Shell_TrayWnd", null);
+                if (tray != IntPtr.Zero && Native.IsWindowVisible(tray))
+                {
+                    Native.ShowWindowAsync(tray, 0);
+                    Log.Write("任务栏又被系统放出来了，重新收起");
+                }
+            }
+            catch { }
         }
 
         protected override void OnFormClosed(FormClosedEventArgs e)
         {
+            RemoveAppBar();
             base.OnFormClosed(e);
             try { if (canvas != null) { canvas.Dispose(); canvas = null; } } catch { }
             try { if (backdrop != null) { backdrop.Dispose(); backdrop = null; } } catch { }
@@ -4323,7 +4700,7 @@ while ($true) {
     {
         private Stepper nWidth, nSeconds, nMax, nMargin;
         private ToggleSwitch cMuted, cSender, cStart, cHttp;
-        private ToggleSwitch cDock, cDockHide, cDockAuto;
+        private ToggleSwitch cDock, cDockHide, cDockAuto, cDockTaskbar;
         private Stepper nDockSize, nDockBottom;
         private ToggleSwitch cCursor;
         private TextBox tHotkey, tQqHotkey, tWecomHotkey, tFeishuHotkey, tDingtalkHotkey;
@@ -4449,7 +4826,7 @@ while ($true) {
             }
 
             Label ver = new Label();
-            ver.Text = "v2.1.0";
+            ver.Text = "v2.5.2";
             ver.Font = new Font("Microsoft YaHei UI", 7.5f);
             ver.ForeColor = Color.FromArgb(165, 165, 172);
             ver.Bounds = new Rectangle(16, 572, 100, 16);
@@ -4534,13 +4911,15 @@ while ($true) {
             Sep(card1, 72);
             Sep(card1, 138);
 
-            Card card2 = NewCard(p, 296, 148);
+            Card card2 = NewCard(p, 296, 204);
             nDockSize = NumRow(card2, "图标大小", "32–72px，默认 48", 8, 32, 72, c.DockSize, 4, "px");
             nDockBottom = NumRow(card2, "离屏幕底边的距离", "0–300px，默认 8；想让它悬在任务栏上方就调大", 74, 0, 300, c.DockBottom, 2, "px");
+            cDockTaskbar = ToggleRow(card2, "隐藏任务栏", "把 Windows 底部那条任务栏收起来，只留这条 Dock", 140, c.DockHideTaskbar);
             Sep(card2, 72);
+            Sep(card2, 138);
 
-            p.Controls.Add(SectionLabel("自己拖进来的应用按住图标左右拖就能换位置，右键可以移除；", 20, 456));
-            p.Controls.Add(SectionLabel("点一下把窗口叫到前面，再点一下收回；在跑的下面有白点。", 20, 478));
+            p.Controls.Add(SectionLabel("自己拖进来的应用按住图标左右拖就能换位置，右键可以移除；", 20, 512));
+            p.Controls.Add(SectionLabel("点一下把窗口叫到前面，再点一下收回；在跑的下面有白点。", 20, 534));
             return p;
         }
         // ───────────────── 唤醒 ─────────────────
@@ -4589,7 +4968,7 @@ while ($true) {
             Panel p = NewPage("关于");
 
             Card card = NewCard(p, 54, 186);
-            card.Controls.Add(RowTitle("冒泡 2.1.0", 18, 16));
+            card.Controls.Add(RowTitle("冒泡 2.5.2", 18, 16));
 
             Label d = RowDesc("微信、企业微信、飞书、钉钉、QQ 来消息时，右上角弹一张卡，点一下就把窗口叫出来；屏幕底部还有一条 Dock 栏，列着正在运行的这几家，点图标一样能唤起。（本APP借鉴了岛仔，纯自己做的玩的，不喜勿喷，谢谢！！！）", 18, 42);
             d.Width = 420;
@@ -4804,6 +5183,7 @@ while ($true) {
             c.DockBottom = (int)nDockBottom.Value;
             c.DockAutoHide = cDockHide.Checked;
             c.DockAuto = cDockAuto.Checked;
+            c.DockHideTaskbar = cDockTaskbar.Checked;
             c.Save();
             Startup.Set(cStart.Checked);
             Log.Write("设置已保存");
@@ -5581,10 +5961,10 @@ while ($true) {
             });
             menu.Items.Add("清空历史", null, delegate { Post(delegate { Store.Clear(); }); });
             menu.Items.Add(new ToolStripSeparator());
-            menu.Items.Add("关于 冒泡 2.1.0", null, delegate
+            menu.Items.Add("关于 冒泡 2.5.2", null, delegate
             {
                 MessageBox.Show(
-                    "冒泡 2.1.0\n\n右上角 macOS 风格卡片通知，屏幕底部还有一条 Dock 栏。\n支持微信、企业微信、飞书、钉钉、QQ。\n配置目录：" + Config.Dir,
+                    "冒泡 2.5.2\n\n右上角 macOS 风格卡片通知，屏幕底部还有一条 Dock 栏。\n支持微信、企业微信、飞书、钉钉、QQ。\n配置目录：" + Config.Dir,
                     "冒泡", MessageBoxButtons.OK, MessageBoxIcon.Information);
             });
             menu.Items.Add("退出", null, delegate
