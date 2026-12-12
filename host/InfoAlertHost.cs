@@ -493,6 +493,7 @@ namespace InfoAlert
         [DllImport("user32.dll")] public static extern uint GetDpiForWindow(IntPtr hwnd);
 
         [DllImport("user32.dll")] public static extern bool SetWindowPos(IntPtr hWnd, IntPtr after, int X, int Y, int cx, int cy, uint flags);
+        [DllImport("dwmapi.dll")] public static extern int DwmFlush();
         public const int GWL_EXSTYLE = -20;
         [DllImport("user32.dll")] public static extern int GetWindowLong(IntPtr hWnd, int index);
         [DllImport("user32.dll")] public static extern int SetWindowLong(IntPtr hWnd, int index, int newStyle);
@@ -2601,7 +2602,8 @@ public static void Activate(AlertItem item, IntPtr hwnd, string exe)
         private Bitmap panelLayer;
         private string panelSig = "";
         private int plW = -1, plH = -1, plSize = -1, plVersion = -1;
-        private int backdropVersion = 0;
+        private int backdropVersion = 0;        private IntPtr bgFore;
+        private int bgTick;
         private Bitmap frameBuf;
         private Bitmap backdrop;
         private Timer poll, track;
@@ -2908,11 +2910,25 @@ public static void Activate(AlertItem item, IntPtr hwnd, string exe)
                 if (backdrop != null) { backdrop.Dispose(); backdrop = null; }
                 int w = Width, h = Height;
                 if (w <= 0 || h <= 0) return;
+                int gx = Left, gy = Top;
+                // 这块区域现在被自己挡着，直接抓屏会把自己的旧影像一起抓进去，
+                // 面板里就透出「之前那一版 Dock」的影子。先挪到屏幕外、等一帧合成，
+                // 抓完再挪回来。
+                bool moved = Visible && IsHandleCreated;
+                if (moved)
+                {
+                    Native.SetWindowPos(Handle, IntPtr.Zero, -20000, -20000, 0, 0, 0x0015); // NOSIZE|NOZORDER|NOACTIVATE
+                    Native.DwmFlush();
+                    Thread.Sleep(8);
+                    Native.DwmFlush();
+                }
                 IntPtr screenDc = Native.GetDC(IntPtr.Zero);
                 IntPtr memDc = Native.CreateCompatibleDC(screenDc);
                 IntPtr hBmp = Native.CreateCompatibleBitmap(screenDc, w, h);
                 IntPtr old = Native.SelectObject(memDc, hBmp);
-                if (!Native.BitBlt(memDc, 0, 0, w, h, screenDc, Left, Top, Native.SRCCOPY)) return;
+                bool grabbed = Native.BitBlt(memDc, 0, 0, w, h, screenDc, gx, gy, Native.SRCCOPY);
+                if (moved) Native.SetWindowPos(Handle, IntPtr.Zero, gx, gy, 0, 0, 0x0015);
+                if (!grabbed) return;
                 using (Bitmap raw = Image.FromHbitmap(hBmp))
                 {
                     int sw = Math.Max(4, w / 10), sh = Math.Max(4, h / 10);
@@ -3835,11 +3851,25 @@ public static void Activate(AlertItem item, IntPtr hwnd, string exe)
             int revealH = Math.Max(44, Height + bottomGap + 12);
             Rectangle reveal = new Rectangle(Left - 40, sb.Bottom - revealH, Width + 80, revealH);
             bool near = reveal.Contains(p);
-            if (near && !Visible && entries.Count > 0) { Visible = true; ApplyWindow(); }
+            if (near && !Visible && entries.Count > 0) { bgFore = Native.GetForegroundWindow(); bgTick = 0; try { CaptureBackdrop(); Render(); } catch { } Visible = true; ApplyWindow(); }
             else if (!near && Visible && !Bounds.Contains(p)) Visible = false;
 
             // 资源管理器重启之类会把任务栏放回来，隔三秒确认一次
             if (hideTaskbar && ++taskbarTick >= 20) { taskbarTick = 0; EnsureTaskbarHidden(); }
+
+            // Dock 那层毛玻璃是「抓一次屏、模糊后当底」做的，自己不会跟着桌面变。
+            // 前台窗口一换就重抓一次，另外悬停结束时每 3 秒兜底重抓，免得一直糊着之前那张背景。
+            if (Visible && hover < 0)
+            {
+                IntPtr fg = Native.GetForegroundWindow();
+                if (fg != bgFore || ++bgTick >= 200)
+                {
+                    bgFore = fg;
+                    bgTick = 0;
+                    try { CaptureBackdrop(); Render(); ApplyWindow(); } catch { }
+                }
+            }
+            else { bgFore = Native.GetForegroundWindow(); bgTick = 0; }
         }
 
         // 任务栏藏起来：Shell_TrayWnd 就是 Windows 底部那条
@@ -4824,7 +4854,7 @@ while ($true) {
             }
 
             Label ver = new Label();
-            ver.Text = "v2.5.3";
+            ver.Text = "v2.5.4";
             ver.Font = new Font("Microsoft YaHei UI", 7.5f);
             ver.ForeColor = Color.FromArgb(165, 165, 172);
             ver.Bounds = new Rectangle(16, 572, 100, 16);
@@ -4966,7 +4996,7 @@ while ($true) {
             Panel p = NewPage("关于");
 
             Card card = NewCard(p, 54, 186);
-            card.Controls.Add(RowTitle("冒泡 2.5.3", 18, 16));
+            card.Controls.Add(RowTitle("冒泡 2.5.4", 18, 16));
 
             Label d = RowDesc("微信、企业微信、飞书、钉钉、QQ 来消息时，右上角弹一张卡，点一下就把窗口叫出来；屏幕底部还有一条 Dock 栏，列着正在运行的这几家，点图标一样能唤起。（本APP借鉴了岛仔，纯自己做的玩的，不喜勿喷，谢谢！！！）", 18, 42);
             d.Width = 420;
@@ -5959,10 +5989,10 @@ while ($true) {
             });
             menu.Items.Add("清空历史", null, delegate { Post(delegate { Store.Clear(); }); });
             menu.Items.Add(new ToolStripSeparator());
-            menu.Items.Add("关于 冒泡 2.5.3", null, delegate
+            menu.Items.Add("关于 冒泡 2.5.4", null, delegate
             {
                 MessageBox.Show(
-                    "冒泡 2.5.3\n\n右上角 macOS 风格卡片通知，屏幕底部还有一条 Dock 栏。\n支持微信、企业微信、飞书、钉钉、QQ。\n配置目录：" + Config.Dir,
+                    "冒泡 2.5.4\n\n右上角 macOS 风格卡片通知，屏幕底部还有一条 Dock 栏。\n支持微信、企业微信、飞书、钉钉、QQ。\n配置目录：" + Config.Dir,
                     "冒泡", MessageBoxButtons.OK, MessageBoxIcon.Information);
             });
             menu.Items.Add("退出", null, delegate
