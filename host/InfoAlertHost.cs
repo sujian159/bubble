@@ -717,50 +717,6 @@ namespace InfoAlert
             }
         }
 
-        [DllImport("user32.dll")]
-        private static extern IntPtr SendMessage(IntPtr hWnd, uint msg, IntPtr wParam, IntPtr lParam);
-
-        [DllImport("user32.dll", EntryPoint = "GetClassLongPtrW")]
-        private static extern IntPtr GetClassLongPtr(IntPtr hWnd, int nIndex);
-
-        // 窗口自己带的图标：模拟器里每个游戏窗口的图标都不一样，但 exe 是同一个，
-        // 只从 exe 取图标的话每个游戏都会显示成同一个
-        private static Bitmap WindowIconOf(IntPtr hwnd)
-        {
-            try
-            {
-                IntPtr ico = SendMessage(hwnd, 0x007F, (IntPtr)1, IntPtr.Zero);   // WM_GETICON / ICON_BIG
-                if (ico == IntPtr.Zero) ico = SendMessage(hwnd, 0x007F, (IntPtr)0, IntPtr.Zero);
-                if (ico == IntPtr.Zero) { try { ico = GetClassLongPtr(hwnd, -14); } catch { } }
-                if (ico == IntPtr.Zero) return null;
-                using (Icon i = Icon.FromHandle(ico))
-                {
-                    Bitmap b = i.ToBitmap();
-                    return b;
-                }
-            }
-            catch { return null; }
-        }
-
-        public static Image Get(string appKey, string exe, IntPtr hwnd, int size, int radius)
-        {
-            if (hwnd != IntPtr.Zero)
-            {
-                string wk = "w|" + hwnd.ToInt64() + "|" + (appKey ?? "") + "|" + size + "|" + radius;
-                if (cache.ContainsKey(wk)) return cache[wk];
-                Image wi = null;
-                try
-                {
-                    Bitmap raw = WindowIconOf(hwnd);
-                    if (raw != null) { wi = Prep(raw, size, radius); raw.Dispose(); }
-                }
-                catch { wi = null; }
-                cache[wk] = wi;
-                if (wi != null) return wi;
-            }
-            return Get(appKey, exe, size, radius);
-        }
-
         public static Image Get(string appKey, string exe, int size, int radius)
         {
             string key = (appKey ?? "") + "|" + (exe ?? "") + "|" + size + "|" + radius;
@@ -2426,7 +2382,6 @@ public static void Activate(AlertItem item, IntPtr hwnd, string exe)
 
             // ② 自动模式：把现在开着的应用也挂上来，排在固定项后面
             if (autoApps) AddRunningApps(list, seen, pidsByName);
-            if (autoApps) list = SplitByInstance(list);
 
             return list;
         }
@@ -2766,79 +2721,6 @@ public static void Activate(AlertItem item, IntPtr hwnd, string exe)
             string dir = "";
             try { dir = (Path.GetDirectoryName(exe) ?? "").ToLowerInvariant(); } catch { }
             return dir + "|" + IconPixelHash(exe).ToString();
-        }
-
-        // 同一个 exe 挂着好几个实例时（腾讯手游助手是把每个游戏都跑成一个 GameAssistEmulator.exe 进程），
-        // 拆成一条一个：名字用各自窗口标题，图标用各自窗口的图标，点谁开谁
-        private static List<DockEntry> SplitByInstance(List<DockEntry> list)
-        {
-            List<DockEntry> outp = new List<DockEntry>();
-            for (int i = 0; i < list.Count; i++)
-            {
-                DockEntry e = list[i];
-                List<DockEntry> subs = null;
-                if (e != null && e.Auto && e.Alive && !string.IsNullOrEmpty(e.Exe)) subs = InstancesOf(e);
-                if (subs != null && subs.Count > 0) { outp.AddRange(subs); continue; }
-                outp.Add(e);
-            }
-            return outp;
-        }
-
-        private static List<DockEntry> InstancesOf(DockEntry e)
-        {
-            try
-            {
-                string nm = Path.GetFileNameWithoutExtension(e.Exe);
-                if (string.IsNullOrEmpty(nm)) return null;
-                Process[] ps = Process.GetProcessesByName(nm);
-                if (ps == null || ps.Length < 2) return null;   // 只开一个实例就照旧
-                HashSet<int> live = new HashSet<int>();
-                for (int i = 0; i < ps.Length; i++) { try { live.Add(ps[i].Id); } catch { } }
-
-                Dictionary<int, IntPtr> win = new Dictionary<int, IntPtr>();
-                Dictionary<int, string> ttl = new Dictionary<int, string>();
-                Native.EnumWindows(delegate(IntPtr h, IntPtr l)
-                {
-                    try
-                    {
-                        if (!Native.IsWindowVisible(h)) return true;
-                        uint pid;
-                        Native.GetWindowThreadProcessId(h, out pid);
-                        if (!live.Contains((int)pid) || win.ContainsKey((int)pid)) return true;
-                        string t = Native.Title(h);
-                        if (string.IsNullOrEmpty(t)) return true;
-                        Native.RECT rc;
-                        if (!Native.GetWindowRect(h, out rc)) return true;
-                        if (rc.Right - rc.Left < 120 || rc.Bottom - rc.Top < 24) return true;
-                        win[(int)pid] = h;
-                        ttl[(int)pid] = t;
-                    }
-                    catch { }
-                    return true;
-                }, IntPtr.Zero);
-
-                if (win.Count < 2) return null;   // 只有一个实例露着窗口，就不用拆
-                AppMeta baseMeta = CustomMeta(e.Exe);
-                List<DockEntry> r = new List<DockEntry>();
-                foreach (KeyValuePair<int, IntPtr> kv in win)
-                {
-                    DockEntry s = new DockEntry();
-                    s.Exe = e.Exe;
-                    s.Auto = true;
-                    s.Alive = true;
-                    s.Visible = true;
-                    s.Running = true;
-                    s.Hwnd = kv.Value;
-                    s.Meta = new AppMeta();
-                    s.Meta.Key = (baseMeta != null && !string.IsNullOrEmpty(baseMeta.Key) ? baseMeta.Key : "app") + "#" + kv.Key;
-                    s.Meta.Name = ttl[kv.Key];
-                    s.Meta.Color = baseMeta != null ? baseMeta.Color : "#5A84F0";
-                    s.Meta.Procs = baseMeta != null ? baseMeta.Procs : new string[0];
-                    r.Add(s);
-                }
-                return r;
-            }
-            catch { return null; }
         }
 
         // 系统项：Dock 上不挂 exe，直接开开始菜单 / 此电脑 / 回收站
@@ -3420,7 +3302,7 @@ public static void Activate(AlertItem item, IntPtr hwnd, string exe)
                     int sz = (int)Math.Round(size * s);
                     Rectangle ir = new Rectangle(centers[i] - sz / 2, baseBottom - sz, sz, sz);
 
-                    Image img = AppIcons.Get(e.Meta.Key, e.Exe, e.Hwnd, size * 2, (int)(size * 2 * 0.225));
+                    Image img = AppIcons.Get(e.Meta.Key, e.Exe, size * 2, (int)(size * 2 * 0.225));
                     if (img != null)
                     {
                         // 图标一律全亮，不按「在不在跑」压暗
@@ -5240,7 +5122,7 @@ while ($true) {
             }
 
             Label ver = new Label();
-            ver.Text = "v2.5.12";
+            ver.Text = "v2.5.11";
             ver.Font = new Font("Microsoft YaHei UI", 7.5f);
             ver.ForeColor = Color.FromArgb(165, 165, 172);
             ver.Bounds = new Rectangle(16, 572, 100, 16);
@@ -5382,7 +5264,7 @@ while ($true) {
             Panel p = NewPage("关于");
 
             Card card = NewCard(p, 54, 186);
-            card.Controls.Add(RowTitle("冒泡 2.5.12", 18, 16));
+            card.Controls.Add(RowTitle("冒泡 2.5.11", 18, 16));
 
             Label d = RowDesc("微信、企业微信、飞书、钉钉、QQ 来消息时，右上角弹一张卡，点一下就把窗口叫出来；屏幕底部还有一条 Dock 栏，列着正在运行的这几家，点图标一样能唤起。（本APP借鉴了岛仔，纯自己做的玩的，不喜勿喷，谢谢！！！）", 18, 42);
             d.Width = 420;
@@ -6375,10 +6257,10 @@ while ($true) {
             });
             menu.Items.Add("清空历史", null, delegate { Post(delegate { Store.Clear(); }); });
             menu.Items.Add(new ToolStripSeparator());
-            menu.Items.Add("关于 冒泡 2.5.12", null, delegate
+            menu.Items.Add("关于 冒泡 2.5.11", null, delegate
             {
                 MessageBox.Show(
-                    "冒泡 2.5.12\n\n右上角 macOS 风格卡片通知，屏幕底部还有一条 Dock 栏。\n支持微信、企业微信、飞书、钉钉、QQ。\n配置目录：" + Config.Dir,
+                    "冒泡 2.5.11\n\n右上角 macOS 风格卡片通知，屏幕底部还有一条 Dock 栏。\n支持微信、企业微信、飞书、钉钉、QQ。\n配置目录：" + Config.Dir,
                     "冒泡", MessageBoxButtons.OK, MessageBoxIcon.Information);
             });
             menu.Items.Add("退出", null, delegate
