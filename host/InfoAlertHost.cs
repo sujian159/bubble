@@ -2528,7 +2528,12 @@ public static void Activate(AlertItem item, IntPtr hwnd, string exe)
                         || cls == "NotifyIconOverflowWindow" || cls == "Windows.UI.Core.CoreWindow") return true;
                     Native.RECT rc;
                     if (!Native.GetWindowRect(h, out rc)) return true;
-                    if (rc.Right - rc.Left < 120 || rc.Bottom - rc.Top < 100) return true;
+                    // 托盘消息窗口不是真窗口，放过它会让模拟器每个进程都冒一个图标
+                    if (cls.IndexOf("TrayIconMessageWindow", StringComparison.OrdinalIgnoreCase) >= 0) return true;
+                    if (title.IndexOf("TrayIcon", StringComparison.OrdinalIgnoreCase) >= 0) return true;
+                    // 高度门槛放到 24：模拟器把游戏缩成托盘小条时只剩 160x28，
+                    // 以前 100 的门槛把它挡在外面，Dock 上就看不到正在运行的游戏
+                    if (rc.Right - rc.Left < 120 || rc.Bottom - rc.Top < 24) return true;
 
                     uint pid;
                     Native.GetWindowThreadProcessId(h, out pid);
@@ -2587,6 +2592,22 @@ public static void Activate(AlertItem item, IntPtr hwnd, string exe)
                 if (exeOf.TryGetValue(fk, out fx)) autoExePath[fk] = fx;
             }
 
+            // 同一个目录里、图标又完全一样的进程其实是同一个程序（腾讯手游助手跑游戏时，
+            // 主程序 GameAssist.exe 和游戏窗口 GameAssistEmulator.exe 的图标是同一张番茄，
+            // Dock 上就会冒出两个一模一样的图标）。按「目录 + 图标像素哈希」分组，一组只留一个。
+            Dictionary<string, string> groupBest = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+            for (int i = 0; i < autoOrder.Count; i++)
+            {
+                string gk = autoOrder[i];
+                string gexe;
+                if (!autoExePath.TryGetValue(gk, out gexe) || string.IsNullOrEmpty(gexe)) gexe = gk;
+                string group = GroupKeyOf(gexe);
+                string cur;
+                if (!groupBest.TryGetValue(group, out cur)) { groupBest[group] = gk; continue; }
+                // 一组里优先留「正在显示窗口」的那个；都显示就留后出现的（那是真正在跑的游戏窗口）
+                if (present.Contains(gk) || !present.Contains(cur)) groupBest[group] = gk;
+            }
+
             // 要不要留在 Dock 上看的是「进程还在不在」，不看窗口：
             // 窗口收起（最小化、点叉收进托盘）都还算连着，只有 App 真退出才消失
             List<string> dead = new List<string>();
@@ -2601,6 +2622,14 @@ public static void Activate(AlertItem item, IntPtr hwnd, string exe)
                 bool alive = present.Contains(key) || shadowSeen.Contains(key);
                 if (!alive) { dead.Add(key); continue; }
                 if (seen.Contains(key)) continue;          // 已经固定在 Dock 上的不重复
+
+                // 同组里只让被选中的那个出现，其余记下来不重复画
+                if (groupBest.Count > 0)
+                {
+                    string best;
+                    if (groupBest.TryGetValue(GroupKeyOf(exe), out best)
+                        && !string.Equals(best, key, StringComparison.OrdinalIgnoreCase)) { seen.Add(key); continue; }
+                }
 
                 // 同一个应用换个目录就别再加一个：豆包固定的启动器是
                 // Application\Doubao.exe，真正跑的进程在 Application\app\Doubao.exe，
@@ -2634,6 +2663,64 @@ public static void Activate(AlertItem item, IntPtr hwnd, string exe)
                 list.Add(e);
             }
             for (int i = 0; i < dead.Count; i++) { autoOrder.Remove(dead[i]); autoExePath.Remove(dead[i]); }
+        }
+
+        [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+        private static extern uint PrivateExtractIcons(string file, int index, int cx, int cy, IntPtr[] hIcon, IntPtr[] pIconId, uint nIcons, uint flags);
+
+        [DllImport("user32.dll")]
+        private static extern bool DestroyIcon(IntPtr hIcon);
+
+        private static Dictionary<string, int> iconHashCache = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
+
+        // 取 exe 图标的像素指纹：同一张图（哪怕换了文件名）算出来的值一样
+        private static int IconPixelHash(string exe)
+        {
+            int h;
+            if (iconHashCache.TryGetValue(exe ?? "", out h)) return h;
+            h = 0;
+            try
+            {
+                IntPtr[] hs = new IntPtr[1];
+                IntPtr[] ids = new IntPtr[1];
+                uint n = PrivateExtractIcons(exe, 0, 32, 32, hs, ids, 1, 0);
+                if (n > 0 && hs[0] != IntPtr.Zero)
+                {
+                    try
+                    {
+                        using (Icon ico = Icon.FromHandle(hs[0]))
+                        using (Bitmap src = ico.ToBitmap())
+                        using (Bitmap sm = new Bitmap(src, new Size(8, 8)))
+                        {
+                            unchecked
+                            {
+                                h = 17;
+                                for (int y = 0; y < 8; y++)
+                                    for (int x = 0; x < 8; x++)
+                                    {
+                                        Color c = sm.GetPixel(x, y);
+                                        h = h * 31 + c.R; h = h * 31 + c.G; h = h * 31 + c.B; h = h * 31 + c.A;
+                                    }
+                            }
+                        }
+                    }
+                    catch { h = 0; }
+                    finally { try { DestroyIcon(hs[0]); } catch { } }
+                }
+            }
+            catch { h = 0; }
+            // 取不到图标就别跟别人凑一组，否则同目录的程序会全被合成一个
+            if (h == 0) { try { h = exe.ToLowerInvariant().GetHashCode(); } catch { h = 1; } }
+            if (iconHashCache.Count > 400) iconHashCache.Clear();
+            iconHashCache[exe ?? ""] = h;
+            return h;
+        }
+
+        private static string GroupKeyOf(string exe)
+        {
+            string dir = "";
+            try { dir = (Path.GetDirectoryName(exe) ?? "").ToLowerInvariant(); } catch { }
+            return dir + "|" + IconPixelHash(exe).ToString();
         }
 
         // 系统项：Dock 上不挂 exe，直接开开始菜单 / 此电脑 / 回收站
@@ -5035,7 +5122,7 @@ while ($true) {
             }
 
             Label ver = new Label();
-            ver.Text = "v2.5.10";
+            ver.Text = "v2.5.11";
             ver.Font = new Font("Microsoft YaHei UI", 7.5f);
             ver.ForeColor = Color.FromArgb(165, 165, 172);
             ver.Bounds = new Rectangle(16, 572, 100, 16);
@@ -5177,7 +5264,7 @@ while ($true) {
             Panel p = NewPage("关于");
 
             Card card = NewCard(p, 54, 186);
-            card.Controls.Add(RowTitle("冒泡 2.5.10", 18, 16));
+            card.Controls.Add(RowTitle("冒泡 2.5.11", 18, 16));
 
             Label d = RowDesc("微信、企业微信、飞书、钉钉、QQ 来消息时，右上角弹一张卡，点一下就把窗口叫出来；屏幕底部还有一条 Dock 栏，列着正在运行的这几家，点图标一样能唤起。（本APP借鉴了岛仔，纯自己做的玩的，不喜勿喷，谢谢！！！）", 18, 42);
             d.Width = 420;
@@ -6170,10 +6257,10 @@ while ($true) {
             });
             menu.Items.Add("清空历史", null, delegate { Post(delegate { Store.Clear(); }); });
             menu.Items.Add(new ToolStripSeparator());
-            menu.Items.Add("关于 冒泡 2.5.10", null, delegate
+            menu.Items.Add("关于 冒泡 2.5.11", null, delegate
             {
                 MessageBox.Show(
-                    "冒泡 2.5.10\n\n右上角 macOS 风格卡片通知，屏幕底部还有一条 Dock 栏。\n支持微信、企业微信、飞书、钉钉、QQ。\n配置目录：" + Config.Dir,
+                    "冒泡 2.5.11\n\n右上角 macOS 风格卡片通知，屏幕底部还有一条 Dock 栏。\n支持微信、企业微信、飞书、钉钉、QQ。\n配置目录：" + Config.Dir,
                     "冒泡", MessageBoxButtons.OK, MessageBoxIcon.Information);
             });
             menu.Items.Add("退出", null, delegate
