@@ -1763,6 +1763,25 @@ public static void Activate(AlertItem item, IntPtr hwnd, string exe)
                         if (!shown) Native.FlashWindowEx(hwnd);
                         return;
                     }
+                    // 连窗口句柄都没有（进程收得很干净）时，也别直接再启动一次：
+                    // 已经登录的微信被再启动会弹出登录窗口。先发它自己的快捷键、点托盘，最后才兜底启动。
+                    string ak = item != null ? (item.AppKey ?? "") : "";
+                    if (TrayActivator.HasHotkey(ak))
+                    {
+                        TrayActivator.SendOpenHotkey(ak);
+                        long th = Clock.Ms;
+                        while (Clock.Ms - th < 1500)
+                        {
+                            IntPtr vh = VisibleWindowOf(ak, IntPtr.Zero);
+                            if (vh != IntPtr.Zero)
+                            {
+                                if (Native.GetForegroundWindow() != vh) ForceForeground(vh);
+                                Log.Write("无句柄唤起 方式=快捷键 hwnd=" + vh.ToInt64() + " 耗时 " + (Clock.Ms - t0) + "ms");
+                                return;
+                            }
+                            Thread.Sleep(100);
+                        }
+                    }
                     if (!string.IsNullOrEmpty(exe) && File.Exists(exe))
                     {
                         Process.Start(exe);
@@ -2199,6 +2218,7 @@ public static void Activate(AlertItem item, IntPtr hwnd, string exe)
         public bool Running;    // 进程在不在跑
         public bool Pinned;     // 用户自己拖进来的：没在跑也留在 Dock 上
         public bool Auto;       // 自动跟来的：窗口一关就从 Dock 上消失，不进 pins
+        public bool Alive;      // 进程还在跑（收在托盘、窗口全收起来也算）
     }
 
     public static class DockScan
@@ -2260,6 +2280,9 @@ public static void Activate(AlertItem item, IntPtr hwnd, string exe)
                 List<int> pids;
                 if (!string.IsNullOrEmpty(name) && pidsByName.TryGetValue(name, out pids))
                 {
+                    // 进程在跑就算「活着」：微信收在托盘时没有可见窗口，
+                    // 但绝不能因此再启动一次——那样微信会弹出登录窗口
+                    e.Alive = pids.Count > 0;
                     PickWindow(e, pids);
                     e.Running = e.Visible;   // 白点看的是「有没有窗口露出来」，光有后台进程不算在跑
                 }
@@ -3270,7 +3293,7 @@ public static void Activate(AlertItem item, IntPtr hwnd, string exe)
         private void ActivateEntry(DockEntry en)
         {
             if (en == null) return;
-            Log.Write("Dock 点击：" + en.Meta.Name + " 运行=" + en.Running + " 可见=" + en.Visible);
+            Log.Write("Dock 点击：" + en.Meta.Name + " 运行=" + en.Running + " 可见=" + en.Visible + " 存活=" + en.Alive);
 
             // 系统项（开始 / 此电脑 / 回收站）：各走各的打开方式
             if (!string.IsNullOrEmpty(en.Special))
@@ -3301,7 +3324,9 @@ public static void Activate(AlertItem item, IntPtr hwnd, string exe)
                 catch (Exception ex) { Log.Write("Dock 唤起自动项失败：" + ex.Message); }
             }
 
-            if (!en.Running && !string.IsNullOrEmpty(en.Exe) && File.Exists(en.Exe))
+            // 判断「要不要启动」看的是进程在不在，不是窗口露没露：
+            // 微信登录着收在托盘时没有可见窗口，按窗口判定就会再启动一次，弹出登录窗口
+            if (!en.Alive && !string.IsNullOrEmpty(en.Exe) && File.Exists(en.Exe))
             {
                 try { Process.Start(en.Exe); Log.Write("Dock 启动：" + en.Exe); }
                 catch (Exception ex) { Log.Write("Dock 启动失败：" + ex.Message); }
@@ -4854,7 +4879,7 @@ while ($true) {
             }
 
             Label ver = new Label();
-            ver.Text = "v2.5.4";
+            ver.Text = "v2.5.5";
             ver.Font = new Font("Microsoft YaHei UI", 7.5f);
             ver.ForeColor = Color.FromArgb(165, 165, 172);
             ver.Bounds = new Rectangle(16, 572, 100, 16);
@@ -4996,7 +5021,7 @@ while ($true) {
             Panel p = NewPage("关于");
 
             Card card = NewCard(p, 54, 186);
-            card.Controls.Add(RowTitle("冒泡 2.5.4", 18, 16));
+            card.Controls.Add(RowTitle("冒泡 2.5.5", 18, 16));
 
             Label d = RowDesc("微信、企业微信、飞书、钉钉、QQ 来消息时，右上角弹一张卡，点一下就把窗口叫出来；屏幕底部还有一条 Dock 栏，列着正在运行的这几家，点图标一样能唤起。（本APP借鉴了岛仔，纯自己做的玩的，不喜勿喷，谢谢！！！）", 18, 42);
             d.Width = 420;
@@ -5989,10 +6014,10 @@ while ($true) {
             });
             menu.Items.Add("清空历史", null, delegate { Post(delegate { Store.Clear(); }); });
             menu.Items.Add(new ToolStripSeparator());
-            menu.Items.Add("关于 冒泡 2.5.4", null, delegate
+            menu.Items.Add("关于 冒泡 2.5.5", null, delegate
             {
                 MessageBox.Show(
-                    "冒泡 2.5.4\n\n右上角 macOS 风格卡片通知，屏幕底部还有一条 Dock 栏。\n支持微信、企业微信、飞书、钉钉、QQ。\n配置目录：" + Config.Dir,
+                    "冒泡 2.5.5\n\n右上角 macOS 风格卡片通知，屏幕底部还有一条 Dock 栏。\n支持微信、企业微信、飞书、钉钉、QQ。\n配置目录：" + Config.Dir,
                     "冒泡", MessageBoxButtons.OK, MessageBoxIcon.Information);
             });
             menu.Items.Add("退出", null, delegate

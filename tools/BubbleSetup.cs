@@ -147,7 +147,7 @@ namespace BubbleSetup
 
         public SetupForm()
         {
-            Text = "冒泡 Bubble 2.5.4 安装程序";
+            Text = "冒泡 Bubble 2.5.5 安装程序";
             FormBorderStyle = FormBorderStyle.FixedSingle;
             MaximizeBox = false;
             StartPosition = FormStartPosition.CenterScreen;
@@ -198,7 +198,7 @@ namespace BubbleSetup
 
             // 本次更新说明：装/卸载窗口里直接写清楚这一版新增了什么
             Label lbUpdTitle = new Label();
-            lbUpdTitle.Text = "本次更新 2.5.4";
+            lbUpdTitle.Text = "本次更新 2.5.5";
             lbUpdTitle.Font = new Font("Microsoft YaHei UI", 9f, FontStyle.Bold);
             lbUpdTitle.ForeColor = TxMain;
             lbUpdTitle.Bounds = new Rectangle(20, 196, 460, 20);
@@ -206,6 +206,7 @@ namespace BubbleSetup
 
             string[] notes = new string[]
             {
+                "· 修掉「微信已登录、点 Dock 却弹登录窗」：改成按进程在不在判断，不再重复启动",
                 "· 修掉 Dock 毛玻璃里一直糊着「之前那张背景」的问题：切了窗口、换了桌面会跟着重抓",
                 "· 安装程序本身修好了：更新说明改成可滚动、自动换行，按钮不再被文字压住",
                 "· 最大化或全屏时 Dock 自动收起：窗口铺满整屏、底边不留缝，鼠标贴底边才滑出，挪开再收起",
