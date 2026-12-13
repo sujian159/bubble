@@ -418,6 +418,7 @@ namespace InfoAlert
         [DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr hWnd, out RECT rc);
         public delegate bool EnumWindowsProc(IntPtr hWnd, IntPtr lParam);
         [DllImport("user32.dll")] public static extern bool EnumWindows(EnumWindowsProc cb, IntPtr lParam);
+        [DllImport("user32.dll")] public static extern bool EnumChildWindows(IntPtr parent, EnumWindowsProc cb, IntPtr lParam);
 
         public static string Title(IntPtr h)
         {
@@ -786,6 +787,16 @@ namespace InfoAlert
         // 这里直接从 exe 的图标资源里抠最大的一张（新版程序普遍带 256px）。
         private static Bitmap LoadHighResIcon(string exe)
         {
+            // 商店应用（计算器、照片、商店这些）的 exe 里根本没有图标资源，
+            // PrivateExtractIcons 会返回 0，最后退到 .NET 的 32px 通用图标，画出来就是个白方块。
+            // 真正的图在包目录的 Assets 里，AppxManifest.xml 的 Square44x44Logo 指向它。
+            try
+            {
+                Bitmap appx = AppxLogo(exe);
+                if (appx != null) return appx;
+            }
+            catch { }
+
             IntPtr[] hs = new IntPtr[1];
             IntPtr[] ids = new IntPtr[1];
             uint n = 0;
@@ -813,6 +824,65 @@ namespace InfoAlert
                 return fb == null ? null : fb.ToBitmap();
             }
             catch { return null; }
+        }
+
+        // 从 UWP 包目录里取应用自己的 logo（最清晰的那张变体）
+        private static Bitmap AppxLogo(string exe)
+        {
+            if (string.IsNullOrEmpty(exe)) return null;
+            if (exe.IndexOf("\\WindowsApps\\", StringComparison.OrdinalIgnoreCase) < 0) return null;
+            string root = Path.GetDirectoryName(exe);
+            for (int up = 0; up < 4 && !string.IsNullOrEmpty(root); up++)
+            {
+                string mf = Path.Combine(root, "AppxManifest.xml");
+                if (!File.Exists(mf)) { root = Path.GetDirectoryName(root); continue; }
+                string xml = File.ReadAllText(mf);
+                System.Text.RegularExpressions.Match m =
+                    System.Text.RegularExpressions.Regex.Match(xml, "Square44x44Logo=\"([^\"]+)\"");
+                if (!m.Success) m = System.Text.RegularExpressions.Regex.Match(xml, "<Logo>([^<]+)</Logo>");
+                if (!m.Success) return null;
+                string rel = m.Groups[1].Value.Trim();
+                rel = rel.Replace("ms-appx:///", "").Replace("ms-appx://", "").Replace('/', '\\');
+                string full = Path.Combine(root, rel);
+                string folder = Path.GetDirectoryName(full);
+                if (string.IsNullOrEmpty(folder) || !Directory.Exists(folder)) return null;
+                string stem = Path.GetFileNameWithoutExtension(full).ToLowerInvariant();
+                string best = null;
+                int bestScore = -1;
+                try
+                {
+                    string[] cands = Directory.GetFiles(folder, "*.png");
+                    for (int i = 0; i < cands.Length; i++)
+                    {
+                        string n = Path.GetFileNameWithoutExtension(cands[i]).ToLowerInvariant();
+                        int score = -1;
+                        if (n == stem) score = 1;                       // 无后缀，最保险
+                        else if (n.StartsWith(stem + "."))
+                        {
+                            score = 0;
+                            int ti = n.IndexOf("targetsize-");
+                            if (ti >= 0) { int v; if (int.TryParse(n.Substring(ti + 11), out v)) score = 200 + v; }
+                            else
+                            {
+                                int si = n.IndexOf("scale-");
+                                if (si >= 0) { int v; if (int.TryParse(n.Substring(si + 6), out v)) score = v; }
+                            }
+                        }
+                        if (score > bestScore) { bestScore = score; best = cands[i]; }
+                    }
+                }
+                catch { }
+                if (best == null) return null;
+                try
+                {
+                    byte[] bytes = File.ReadAllBytes(best);
+                    using (MemoryStream ms = new MemoryStream(bytes))
+                    using (Image im = Image.FromStream(ms))
+                        return new Bitmap(im);
+                }
+                catch { return null; }
+            }
+            return null;
         }
 
         [DllImport("user32.dll", CharSet = CharSet.Auto)]
@@ -2393,6 +2463,22 @@ public static void Activate(AlertItem item, IntPtr hwnd, string exe)
         // 记住每个自动项的原始 exe 路径（大小写照原样，别写成全小写）
         private static Dictionary<string, string> autoExePath = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
 
+        // ApplicationFrameWindow 壳下面的真身窗口：整棵子树里找 Windows.UI.Core.CoreWindow
+        private static IntPtr UwpCoreWindow(IntPtr frame)
+        {
+            IntPtr found = IntPtr.Zero;
+            try
+            {
+                Native.EnumChildWindows(frame, delegate(IntPtr h, IntPtr l)
+                {
+                    if (Native.ClassName(h) == "Windows.UI.Core.CoreWindow") { found = h; return false; }
+                    return true;
+                }, IntPtr.Zero);
+            }
+            catch { }
+            return found;
+        }
+
         private static void AddRunningApps(List<DockEntry> list, List<string> seen, Dictionary<string, List<int>> pidsByName)
         {
             if (autoOrder.Count > 400) autoOrder.Clear();
@@ -2400,6 +2486,12 @@ public static void Activate(AlertItem item, IntPtr hwnd, string exe)
             List<string> foundOrder = new List<string>();
             Dictionary<string, string> exeOf = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
             Dictionary<string, IntPtr> hwndOf = new Dictionary<string, IntPtr>(StringComparer.OrdinalIgnoreCase);
+            Dictionary<string, string> uwpName = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+            // 「收起来但没退出」的窗口：最小化、收进托盘、商店应用被折叠时窗口都是隐藏的。
+            // 这种情况任务栏上图标还在，Dock 也得留着（用户要求：收回窗口不去掉，关掉应用才去掉），
+            // 只是不给白点、点一下负责把它重新显示出来。
+            Dictionary<string, IntPtr> shadowOf = new Dictionary<string, IntPtr>(StringComparer.OrdinalIgnoreCase);
+            HashSet<string> shadowSeen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
 
             // 任务栏上「固定住」的图标（哪怕现在没打开）也一并镜像过来，排在自己 pin 的后面
             HashSet<string> present = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
@@ -2418,7 +2510,7 @@ public static void Activate(AlertItem item, IntPtr hwnd, string exe)
             {
                 Native.EnumWindows(delegate(IntPtr h, IntPtr l)
                 {
-                    if (!Native.IsWindowVisible(h)) return true;
+                    bool vis = Native.IsWindowVisible(h);
                     // 别的虚拟桌面上的窗口 IsWindowVisible 也是 true，但 DWM 会把它标记成 cloaked，
                     // 这种窗口任务栏上看不见，不能算「在跑」，不然白点会乱点
                     int cloaked = 0;
@@ -2439,10 +2531,12 @@ public static void Activate(AlertItem item, IntPtr hwnd, string exe)
                     if (pid == 0) return true;
                     string exe = ProcessExe((int)pid);
 
-                    // UWP（商店、设置这些）：ApplicationFrameWindow 只是个壳，真身是它里面的 CoreWindow
+                    // UWP（计算器、商店、设置这些）：ApplicationFrameWindow 只是个壳，真身是它里面的
+                    // Windows.UI.Core.CoreWindow。这层 CoreWindow 不一定挂在一级子窗口上，得整棵子树找，
+                    // 以前只用 FindWindowEx 找一级子窗口，计算器这类就永远找不到，Dock 上什么都不出现。
                     if (cls == "ApplicationFrameWindow")
                     {
-                        IntPtr core = Native.FindWindowEx(h, IntPtr.Zero, "Windows.UI.Core.CoreWindow", null);
+                        IntPtr core = UwpCoreWindow(h);
                         if (core != IntPtr.Zero)
                         {
                             uint cpid;
@@ -2450,7 +2544,12 @@ public static void Activate(AlertItem item, IntPtr hwnd, string exe)
                             if (cpid != 0)
                             {
                                 string sexe = ProcessExe((int)cpid);
-                                if (!string.IsNullOrEmpty(sexe)) exe = sexe;
+                                if (!string.IsNullOrEmpty(sexe))
+                                {
+                                    exe = sexe;
+                                    // 名字用窗口标题（「计算器」），比 CalculatorApp 好看
+                                    uwpName[exe.ToLowerInvariant()] = title;
+                                }
                             }
                         }
                     }
@@ -2460,6 +2559,13 @@ public static void Activate(AlertItem item, IntPtr hwnd, string exe)
                     if (IsShellProcess(exe) && cls != "CabinetWClass" && cls != "ExploreWClass") return true;
 
                     string key = exe.ToLowerInvariant();
+                    if (!vis)
+                    {
+                        // 收起来/最小化的窗口：记个句柄备用（点击时拿它把窗口显示出来），
+                        // 不算"露着窗口"，所以不给白点
+                        if (!shadowSeen.Contains(key)) { shadowSeen.Add(key); shadowOf[key] = h; }
+                        return true;
+                    }
                     if (hwndOf.ContainsKey(key)) return true;
                     hwndOf[key] = h;
                     if (present.Add(key)) { exeOf[key] = exe; foundOrder.Add(key); }
@@ -2488,7 +2594,7 @@ public static void Activate(AlertItem item, IntPtr hwnd, string exe)
 
                 // 以任务栏为准：这一轮还枚举得到它的窗口就留着（最小化也算在），
                 // 窗口真关掉或者收进托盘、任务栏上没这个图标了，就从 Dock 上摘掉
-                bool alive = present.Contains(key);
+                bool alive = present.Contains(key) || shadowSeen.Contains(key);
                 if (!alive) { dead.Add(key); continue; }
                 if (seen.Contains(key)) continue;          // 已经固定在 Dock 上的不重复
 
@@ -2515,8 +2621,11 @@ public static void Activate(AlertItem item, IntPtr hwnd, string exe)
                 e.Auto = true;
                 IntPtr hw;
                 if (hwndOf.TryGetValue(key, out hw) && hw != IntPtr.Zero) { e.Hwnd = hw; e.Visible = true; }
+                else if (shadowOf.TryGetValue(key, out hw) && hw != IntPtr.Zero) { e.Hwnd = hw; }   // 收起来了，白点不亮
                 e.Running = e.Visible;   // 只在真开着窗口时点白点，后台进程不算
                 e.Meta = CustomMeta(exe);
+                string un;
+                if (uwpName.TryGetValue(key, out un) && !string.IsNullOrEmpty(un)) e.Meta.Name = un;
                 seen.Add(key);
                 list.Add(e);
             }
@@ -3353,6 +3462,14 @@ public static void Activate(AlertItem item, IntPtr hwnd, string exe)
                 {
                     Native.AllowSetForegroundWindow(-1);   // ASFW_ANY
                     if (Native.IsIconic(en.Hwnd)) Native.ShowWindowAsync(en.Hwnd, 9);   // SW_RESTORE
+                    // 窗口被藏起来的情况（商店应用、收进托盘的 Electron 程序）：SetForegroundWindow
+                    // 对隐藏窗口不管用，得先把它显示出来再抬到前面，否则点了没反应
+                    if (!Native.IsWindowVisible(en.Hwnd))
+                    {
+                        Native.ShowWindowAsync(en.Hwnd, 9);
+                        Native.ShowWindowAsync(en.Hwnd, 5);
+                        Thread.Sleep(60);
+                    }
                     Native.SetForegroundWindow(en.Hwnd);
                     Log.Write("Dock 唤起（自动项）：" + en.Meta.Name);
                     return;
@@ -4915,7 +5032,7 @@ while ($true) {
             }
 
             Label ver = new Label();
-            ver.Text = "v2.5.7";
+            ver.Text = "v2.5.8";
             ver.Font = new Font("Microsoft YaHei UI", 7.5f);
             ver.ForeColor = Color.FromArgb(165, 165, 172);
             ver.Bounds = new Rectangle(16, 572, 100, 16);
@@ -5057,7 +5174,7 @@ while ($true) {
             Panel p = NewPage("关于");
 
             Card card = NewCard(p, 54, 186);
-            card.Controls.Add(RowTitle("冒泡 2.5.7", 18, 16));
+            card.Controls.Add(RowTitle("冒泡 2.5.8", 18, 16));
 
             Label d = RowDesc("微信、企业微信、飞书、钉钉、QQ 来消息时，右上角弹一张卡，点一下就把窗口叫出来；屏幕底部还有一条 Dock 栏，列着正在运行的这几家，点图标一样能唤起。（本APP借鉴了岛仔，纯自己做的玩的，不喜勿喷，谢谢！！！）", 18, 42);
             d.Width = 420;
@@ -6050,10 +6167,10 @@ while ($true) {
             });
             menu.Items.Add("清空历史", null, delegate { Post(delegate { Store.Clear(); }); });
             menu.Items.Add(new ToolStripSeparator());
-            menu.Items.Add("关于 冒泡 2.5.7", null, delegate
+            menu.Items.Add("关于 冒泡 2.5.8", null, delegate
             {
                 MessageBox.Show(
-                    "冒泡 2.5.7\n\n右上角 macOS 风格卡片通知，屏幕底部还有一条 Dock 栏。\n支持微信、企业微信、飞书、钉钉、QQ。\n配置目录：" + Config.Dir,
+                    "冒泡 2.5.8\n\n右上角 macOS 风格卡片通知，屏幕底部还有一条 Dock 栏。\n支持微信、企业微信、飞书、钉钉、QQ。\n配置目录：" + Config.Dir,
                     "冒泡", MessageBoxButtons.OK, MessageBoxIcon.Information);
             });
             menu.Items.Add("退出", null, delegate

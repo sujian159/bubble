@@ -147,7 +147,7 @@ namespace BubbleSetup
 
         public SetupForm()
         {
-            Text = "冒泡 Bubble 2.5.7 安装程序";
+            Text = "冒泡 Bubble 2.5.8 安装程序";
             FormBorderStyle = FormBorderStyle.FixedSingle;
             MaximizeBox = false;
             StartPosition = FormStartPosition.CenterScreen;
@@ -198,7 +198,7 @@ namespace BubbleSetup
 
             // 本次更新说明：装/卸载窗口里直接写清楚这一版新增了什么
             Label lbUpdTitle = new Label();
-            lbUpdTitle.Text = "本次更新 2.5.7";
+            lbUpdTitle.Text = "本次更新 2.5.8";
             lbUpdTitle.Font = new Font("Microsoft YaHei UI", 9f, FontStyle.Bold);
             lbUpdTitle.ForeColor = TxMain;
             lbUpdTitle.Bounds = new Rectangle(20, 196, 460, 20);
@@ -206,6 +206,9 @@ namespace BubbleSetup
 
             string[] notes = new string[]
             {
+                "· 商店应用（计算器、照片、商店这些）终于会出现在 Dock 上了：以前找错了窗口，一个都认不出来",
+                "· 商店应用的图标改用包里自带的那张高清图，不再是白方块",
+                "· 窗口最小化、收进托盘时图标留在 Dock 上（不再亮白点），只有应用真退出才消失",
                 "· Chrome、Edge 这类 Electron 程序收在托盘时，点 Dock 直接就把窗口显示出来，不用再等托盘、也不用重新启动",
                 "· 修掉 Dock 上同一个应用出现两个图标（豆包这类启动器和进程不在同一目录的软件）",
                 "· 修掉「微信已登录、点 Dock 却弹登录窗」：改成按进程在不在判断，不再重复启动",
