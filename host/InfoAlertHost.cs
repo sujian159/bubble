@@ -2474,6 +2474,24 @@ public static void Activate(AlertItem item, IntPtr hwnd, string exe)
                 if (!alive) { dead.Add(key); continue; }
                 if (seen.Contains(key)) continue;          // 已经固定在 Dock 上的不重复
 
+                // 同一个应用换个目录就别再加一个：豆包固定的启动器是
+                // Application\Doubao.exe，真正跑的进程在 Application\app\Doubao.exe，
+                // 只比完整路径会当成两个应用，Dock 上就冒出两个豆包图标。
+                // 这里改成比 exe 文件名（Dock 上显示的名字本来也是它）。
+                string fname = "";
+                try { fname = Path.GetFileName(exe) ?? ""; } catch { }
+                bool sameApp = false;
+                if (fname.Length > 0)
+                {
+                    for (int j = 0; j < list.Count; j++)
+                    {
+                        string have = "";
+                        try { have = Path.GetFileName(list[j].Exe ?? "") ?? ""; } catch { }
+                        if (have.Length > 0 && string.Equals(have, fname, StringComparison.OrdinalIgnoreCase)) { sameApp = true; break; }
+                    }
+                }
+                if (sameApp) { seen.Add(key); continue; }   // 记下来，省得每轮都重算
+
                 DockEntry e = new DockEntry();
                 e.Exe = exe;
                 e.Auto = true;
@@ -4879,7 +4897,7 @@ while ($true) {
             }
 
             Label ver = new Label();
-            ver.Text = "v2.5.5";
+            ver.Text = "v2.5.6";
             ver.Font = new Font("Microsoft YaHei UI", 7.5f);
             ver.ForeColor = Color.FromArgb(165, 165, 172);
             ver.Bounds = new Rectangle(16, 572, 100, 16);
@@ -5021,7 +5039,7 @@ while ($true) {
             Panel p = NewPage("关于");
 
             Card card = NewCard(p, 54, 186);
-            card.Controls.Add(RowTitle("冒泡 2.5.5", 18, 16));
+            card.Controls.Add(RowTitle("冒泡 2.5.6", 18, 16));
 
             Label d = RowDesc("微信、企业微信、飞书、钉钉、QQ 来消息时，右上角弹一张卡，点一下就把窗口叫出来；屏幕底部还有一条 Dock 栏，列着正在运行的这几家，点图标一样能唤起。（本APP借鉴了岛仔，纯自己做的玩的，不喜勿喷，谢谢！！！）", 18, 42);
             d.Width = 420;
@@ -6014,10 +6032,10 @@ while ($true) {
             });
             menu.Items.Add("清空历史", null, delegate { Post(delegate { Store.Clear(); }); });
             menu.Items.Add(new ToolStripSeparator());
-            menu.Items.Add("关于 冒泡 2.5.5", null, delegate
+            menu.Items.Add("关于 冒泡 2.5.6", null, delegate
             {
                 MessageBox.Show(
-                    "冒泡 2.5.5\n\n右上角 macOS 风格卡片通知，屏幕底部还有一条 Dock 栏。\n支持微信、企业微信、飞书、钉钉、QQ。\n配置目录：" + Config.Dir,
+                    "冒泡 2.5.6\n\n右上角 macOS 风格卡片通知，屏幕底部还有一条 Dock 栏。\n支持微信、企业微信、飞书、钉钉、QQ。\n配置目录：" + Config.Dir,
                     "冒泡", MessageBoxButtons.OK, MessageBoxIcon.Information);
             });
             menu.Items.Add("退出", null, delegate
