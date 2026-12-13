@@ -147,7 +147,7 @@ namespace BubbleSetup
 
         public SetupForm()
         {
-            Text = "冒泡 Bubble 2.5.11 安装程序";
+            Text = "冒泡 Bubble 2.5.12 安装程序";
             FormBorderStyle = FormBorderStyle.FixedSingle;
             MaximizeBox = false;
             StartPosition = FormStartPosition.CenterScreen;
@@ -198,7 +198,7 @@ namespace BubbleSetup
 
             // 本次更新说明：装/卸载窗口里直接写清楚这一版新增了什么
             Label lbUpdTitle = new Label();
-            lbUpdTitle.Text = "本次更新 2.5.11";
+            lbUpdTitle.Text = "本次更新 2.5.12";
             lbUpdTitle.Font = new Font("Microsoft YaHei UI", 9f, FontStyle.Bold);
             lbUpdTitle.ForeColor = TxMain;
             lbUpdTitle.Bounds = new Rectangle(20, 196, 460, 20);
@@ -206,6 +206,7 @@ namespace BubbleSetup
 
             string[] notes = new string[]
             {
+                "· 模拟器里同时开好几个软件时，每个软件各占一个 Dock 图标，名字和图标都用各自的窗口（以前同一个 exe 只算一个）",
                 "· 腾讯手游助手跑游戏时，主程序和游戏窗口是两个 exe、图标却是同一张，Dock 上以前会冒出两个一样的图标，现在合成一个",
                 "· 带标题栏的普通最大化窗口不再被当成全屏：以前点还原按钮窗口还是满屏，现在能正常缩回",
                 "· Dock 里点 Clash Verge 这类 Tauri 应用，能把收在托盘里的窗口直接调出来（以前只会去点右下角托盘，等不到就放弃）",
