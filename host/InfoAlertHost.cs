@@ -3938,6 +3938,10 @@ public static void Activate(AlertItem item, IntPtr hwnd, string exe)
                         //    所以一并按「占满屏幕」处理：让出应用栏、把它补到整屏、Dock 收起
                         bool coversWork = rc.Left <= wa.Left + 8 && rc.Top <= wa.Top + 8
                             && rc.Right >= wa.Right - 8 && rc.Bottom >= wa.Bottom - 8;
+                        // 带标题栏的普通最大化窗口不算全屏：应用栏已经让它停在 Dock 上方，
+                        // 当成全屏去拉伸会把它顶成整屏，用户点还原看着还是满屏，像缩不回窗口
+                        int st0 = Native.GetWindowLong(h, -16);
+                        if (coversWork && (st0 & 0x01000000) != 0 && (st0 & 0x00C00000) != 0) coversWork = false;
                         if (coversScreen || coversWork)
                         {
                             found = true;
@@ -3959,7 +3963,8 @@ public static void Activate(AlertItem item, IntPtr hwnd, string exe)
                 if (Native.IsWindow(fsHwnd) && Native.IsWindowVisible(fsHwnd))
                 {
                     Native.RECT r2;
-                    if (Native.GetWindowRect(fsHwnd, out r2) && (r2.Bottom - r2.Top) >= (int)(sb.Height * 0.85)) return true;
+                    if (Native.GetWindowRect(fsHwnd, out r2)
+                        && (r2.Bottom - r2.Top) >= sb.Height - 4 && (r2.Right - r2.Left) >= sb.Width - 4) return true;
                 }
                 fsHwnd = IntPtr.Zero;
             }
@@ -3986,14 +3991,8 @@ public static void Activate(AlertItem item, IntPtr hwnd, string exe)
                 {
                     // 已最大化：再最大化一次让系统按新工作区重算
                     Native.ShowWindow(h, 3);
-                    Native.RECT r2;
-                    bool ok = Native.GetWindowRect(h, out r2) && r2.Bottom >= sb.Bottom - 2 && r2.Right >= sb.Right - 2;
-                    if (!ok)
-                    {
-                        // 系统没跟上就恢复再最大化（仍然保持最大化状态，还原按钮照常可用）
-                        Native.ShowWindow(h, 9);
-                        Native.ShowWindow(h, 3);
-                    }
+                    // 不再「还原再最大化」：那一步会改写窗口的还原尺寸，
+                    // 用户点还原看着还是满屏，误以为缩不回窗口
                     Log.Write("最大化窗口已按整屏重排 " + sb.Width + "x" + sb.Height + "（原 " + before + "，仍是最大化状态）");
                 }
                 else if ((st & 0x00C00000) == 0)
@@ -5036,7 +5035,7 @@ while ($true) {
             }
 
             Label ver = new Label();
-            ver.Text = "v2.5.9";
+            ver.Text = "v2.5.10";
             ver.Font = new Font("Microsoft YaHei UI", 7.5f);
             ver.ForeColor = Color.FromArgb(165, 165, 172);
             ver.Bounds = new Rectangle(16, 572, 100, 16);
@@ -5178,7 +5177,7 @@ while ($true) {
             Panel p = NewPage("关于");
 
             Card card = NewCard(p, 54, 186);
-            card.Controls.Add(RowTitle("冒泡 2.5.9", 18, 16));
+            card.Controls.Add(RowTitle("冒泡 2.5.10", 18, 16));
 
             Label d = RowDesc("微信、企业微信、飞书、钉钉、QQ 来消息时，右上角弹一张卡，点一下就把窗口叫出来；屏幕底部还有一条 Dock 栏，列着正在运行的这几家，点图标一样能唤起。（本APP借鉴了岛仔，纯自己做的玩的，不喜勿喷，谢谢！！！）", 18, 42);
             d.Width = 420;
@@ -6171,10 +6170,10 @@ while ($true) {
             });
             menu.Items.Add("清空历史", null, delegate { Post(delegate { Store.Clear(); }); });
             menu.Items.Add(new ToolStripSeparator());
-            menu.Items.Add("关于 冒泡 2.5.9", null, delegate
+            menu.Items.Add("关于 冒泡 2.5.10", null, delegate
             {
                 MessageBox.Show(
-                    "冒泡 2.5.9\n\n右上角 macOS 风格卡片通知，屏幕底部还有一条 Dock 栏。\n支持微信、企业微信、飞书、钉钉、QQ。\n配置目录：" + Config.Dir,
+                    "冒泡 2.5.10\n\n右上角 macOS 风格卡片通知，屏幕底部还有一条 Dock 栏。\n支持微信、企业微信、飞书、钉钉、QQ。\n配置目录：" + Config.Dir,
                     "冒泡", MessageBoxButtons.OK, MessageBoxIcon.Information);
             });
             menu.Items.Add("退出", null, delegate
