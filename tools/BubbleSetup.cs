@@ -147,7 +147,7 @@ namespace BubbleSetup
 
         public SetupForm()
         {
-            Text = "冒泡 Bubble 2.5.8 安装程序";
+            Text = "冒泡 Bubble 2.5.9 安装程序";
             FormBorderStyle = FormBorderStyle.FixedSingle;
             MaximizeBox = false;
             StartPosition = FormStartPosition.CenterScreen;
@@ -198,7 +198,7 @@ namespace BubbleSetup
 
             // 本次更新说明：装/卸载窗口里直接写清楚这一版新增了什么
             Label lbUpdTitle = new Label();
-            lbUpdTitle.Text = "本次更新 2.5.8";
+            lbUpdTitle.Text = "本次更新 2.5.9";
             lbUpdTitle.Font = new Font("Microsoft YaHei UI", 9f, FontStyle.Bold);
             lbUpdTitle.ForeColor = TxMain;
             lbUpdTitle.Bounds = new Rectangle(20, 196, 460, 20);
@@ -206,6 +206,7 @@ namespace BubbleSetup
 
             string[] notes = new string[]
             {
+                "· Dock 里点 Clash Verge 这类 Tauri 应用，能把收在托盘里的窗口直接调出来（以前只会去点右下角托盘，等不到就放弃）",
                 "· 商店应用（计算器、照片、商店这些）终于会出现在 Dock 上了：以前找错了窗口，一个都认不出来",
                 "· 商店应用的图标改用包里自带的那张高清图，不再是白方块",
                 "· 窗口最小化、收进托盘时图标留在 Dock 上（不再亮白点），只有应用真退出才消失",

@@ -1769,11 +1769,15 @@ public static void Activate(AlertItem item, IntPtr hwnd, string exe)
                             return;
                         }
 
-                        // Electron / CEF 系的程序（豆包、Chrome、Edge、VS Code、Clash 这些都是）
+                        // Electron / CEF / Tauri 系的程序（豆包、Chrome、Edge、VS Code、Clash 这些都是）
                         // 收在托盘时把窗口直接显示出来没有任何副作用，不像 Qt 那样会假死，
                         // 所以先走这条最快的路，别去点托盘慢慢等。
+                        // Tauri 用的是 WebView2，窗口类名是 "Tauri Window"，跟 Electron 一样可以直接显示。
                         string clsName = Native.ClassName(hwnd);
-                        if (clsName != null && clsName.StartsWith("Chrome_WidgetWin", StringComparison.OrdinalIgnoreCase))
+                        if (clsName != null
+                            && (clsName.StartsWith("Chrome_WidgetWin", StringComparison.OrdinalIgnoreCase)
+                                || clsName.StartsWith("Tauri Window", StringComparison.OrdinalIgnoreCase)
+                                || clsName.StartsWith("WebViewHost", StringComparison.OrdinalIgnoreCase)))
                         {
                             Native.ShowWindowAsync(hwnd, 9);   // SW_RESTORE：先还原
                             Native.ShowWindowAsync(hwnd, 5);   // SW_SHOW
@@ -5032,7 +5036,7 @@ while ($true) {
             }
 
             Label ver = new Label();
-            ver.Text = "v2.5.8";
+            ver.Text = "v2.5.9";
             ver.Font = new Font("Microsoft YaHei UI", 7.5f);
             ver.ForeColor = Color.FromArgb(165, 165, 172);
             ver.Bounds = new Rectangle(16, 572, 100, 16);
@@ -5174,7 +5178,7 @@ while ($true) {
             Panel p = NewPage("关于");
 
             Card card = NewCard(p, 54, 186);
-            card.Controls.Add(RowTitle("冒泡 2.5.8", 18, 16));
+            card.Controls.Add(RowTitle("冒泡 2.5.9", 18, 16));
 
             Label d = RowDesc("微信、企业微信、飞书、钉钉、QQ 来消息时，右上角弹一张卡，点一下就把窗口叫出来；屏幕底部还有一条 Dock 栏，列着正在运行的这几家，点图标一样能唤起。（本APP借鉴了岛仔，纯自己做的玩的，不喜勿喷，谢谢！！！）", 18, 42);
             d.Width = 420;
@@ -6167,10 +6171,10 @@ while ($true) {
             });
             menu.Items.Add("清空历史", null, delegate { Post(delegate { Store.Clear(); }); });
             menu.Items.Add(new ToolStripSeparator());
-            menu.Items.Add("关于 冒泡 2.5.8", null, delegate
+            menu.Items.Add("关于 冒泡 2.5.9", null, delegate
             {
                 MessageBox.Show(
-                    "冒泡 2.5.8\n\n右上角 macOS 风格卡片通知，屏幕底部还有一条 Dock 栏。\n支持微信、企业微信、飞书、钉钉、QQ。\n配置目录：" + Config.Dir,
+                    "冒泡 2.5.9\n\n右上角 macOS 风格卡片通知，屏幕底部还有一条 Dock 栏。\n支持微信、企业微信、飞书、钉钉、QQ。\n配置目录：" + Config.Dir,
                     "冒泡", MessageBoxButtons.OK, MessageBoxIcon.Information);
             });
             menu.Items.Add("退出", null, delegate
