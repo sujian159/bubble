@@ -147,7 +147,7 @@ namespace BubbleSetup
 
         public SetupForm()
         {
-            Text = "冒泡 Bubble 2.5.15 安装程序";
+            Text = "冒泡 Bubble 2.5.16 安装程序";
             FormBorderStyle = FormBorderStyle.FixedSingle;
             MaximizeBox = false;
             StartPosition = FormStartPosition.CenterScreen;
@@ -198,7 +198,7 @@ namespace BubbleSetup
 
             // 本次更新说明：装/卸载窗口里直接写清楚这一版新增了什么
             Label lbUpdTitle = new Label();
-            lbUpdTitle.Text = "本次更新 2.5.15";
+            lbUpdTitle.Text = "本次更新 2.5.16";
             lbUpdTitle.Font = new Font("Microsoft YaHei UI", 9f, FontStyle.Bold);
             lbUpdTitle.ForeColor = TxMain;
             lbUpdTitle.Bounds = new Rectangle(20, 196, 460, 20);
@@ -206,6 +206,7 @@ namespace BubbleSetup
 
             string[] notes = new string[]
             {
+                "· 再修一版「窗口弹出来了但画面卡着、点不动」：Chromium 系客户端被外部显示时仍以为自己在后台，补一次尺寸抖动让它重新绘制、接收输入",
                 "· 修掉「从 Dock 点开某些客户端，画面一直卡着、点不动」：这类程序进程里挂着好几个隐藏窗口，Dock 以前拿到的是 1440x646 的空壳，现在按面积挑真正的主窗口",
                 "· 百度网盘会在 Dock 上排两个一样的蓝云图标：主程序 BaiduNetdisk.exe 和它自带的 BaiduNetdiskUnite.exe，图标是同一张、分在两个目录，现在合成一个",
                 "· 底部「设置」按钮换成银灰圆角底盘 + 白色齿轮的新图标，不再是那颗暗灰色裸齿轮，跟开始、文件夹几个风格统一",

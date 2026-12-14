@@ -1816,6 +1816,7 @@ public static void Activate(AlertItem item, IntPtr hwnd, string exe)
                             if (Native.IsWindowVisible(hwnd))
                             {
                                 bool okE = ForceForeground(hwnd);
+                                NudgeRedraw(hwnd);
                                 Log.Write("唤起窗口(Electron 直接显示) hwnd=" + hwnd.ToInt64() + " fg=" + okE
                                     + " 耗时 " + (Clock.Ms - t0) + "ms");
                                 return;
@@ -1961,6 +1962,29 @@ public static void Activate(AlertItem item, IntPtr hwnd, string exe)
 
         // 把窗口拉到前台：先白名单放行，再常规 SetForegroundWindow；
         // 被系统前台锁拦住时敲一下 Alt 解锁重试；都不行返回 false 交给 FlashWindowEx 兜底。
+// Chromium 系程序被外部 show 出来时，内部常还认为窗口被别的窗口挡着（occluded），
+        // 渲染循环和输入处理都停在后台状态——用户看到的就是「窗口弹出来了，但画面卡着、点不动」。
+        // 给它一次 1 像素的尺寸抖动，触发 resize，它就会重新算一遍可见区域、恢复重绘和接收输入。
+        // 最大化的窗口跳过：SetWindowPos 会把最大化状态改掉。
+        public static void NudgeRedraw(IntPtr hwnd)
+        {
+            try
+            {
+                if (hwnd == IntPtr.Zero || !Native.IsWindow(hwnd)) return;
+                int st = Native.GetWindowLong(hwnd, -16);
+                if ((st & 0x01000000) != 0) return;          // WS_MAXIMIZE
+                Native.RECT r;
+                if (!Native.GetWindowRect(hwnd, out r)) return;
+                int w = r.Right - r.Left, h = r.Bottom - r.Top;
+                if (w < 60 || h < 60) return;
+                const uint F = 0x0004 | 0x0010;              // SWP_NOZORDER | SWP_NOACTIVATE
+                Native.SetWindowPos(hwnd, IntPtr.Zero, r.Left, r.Top, w, h + 1, F);
+                Thread.Sleep(40);
+                Native.SetWindowPos(hwnd, IntPtr.Zero, r.Left, r.Top, w, h, F);
+            }
+            catch { }
+        }
+
         private static bool ForceForeground(IntPtr hwnd)
         {
             const int ASFW_ANY = -1;
@@ -3668,6 +3692,7 @@ string key = exe.ToLowerInvariant();
                     if (Native.IsIconic(mainWin)) Native.ShowWindowAsync(mainWin, 9);
                     if (!Native.IsWindowVisible(mainWin)) { Native.ShowWindowAsync(mainWin, 9); Native.ShowWindowAsync(mainWin, 5); Thread.Sleep(60); }
                     Native.SetForegroundWindow(mainWin);
+                    ToastManager.NudgeRedraw(mainWin);
                     Log.Write("Dock 唤起（主窗口）：" + en.Meta.Name);
                     return;
                 }
@@ -5295,7 +5320,7 @@ while ($true) {
             }
 
             Label ver = new Label();
-            ver.Text = "v2.5.15";
+            ver.Text = "v2.5.16";
             ver.Font = new Font("Microsoft YaHei UI", 7.5f);
             ver.ForeColor = Color.FromArgb(165, 165, 172);
             ver.Bounds = new Rectangle(16, 572, 100, 16);
@@ -5437,7 +5462,7 @@ while ($true) {
             Panel p = NewPage("关于");
 
             Card card = NewCard(p, 54, 186);
-            card.Controls.Add(RowTitle("冒泡 2.5.15", 18, 16));
+            card.Controls.Add(RowTitle("冒泡 2.5.16", 18, 16));
 
             Label d = RowDesc("微信、企业微信、飞书、钉钉、QQ 来消息时，右上角弹一张卡，点一下就把窗口叫出来；屏幕底部还有一条 Dock 栏，列着正在运行的这几家，点图标一样能唤起。（本APP借鉴了岛仔，纯自己做的玩的，不喜勿喷，谢谢！！！）", 18, 42);
             d.Width = 420;
@@ -6430,10 +6455,10 @@ while ($true) {
             });
             menu.Items.Add("清空历史", null, delegate { Post(delegate { Store.Clear(); }); });
             menu.Items.Add(new ToolStripSeparator());
-            menu.Items.Add("关于 冒泡 2.5.15", null, delegate
+            menu.Items.Add("关于 冒泡 2.5.16", null, delegate
             {
                 MessageBox.Show(
-                    "冒泡 2.5.15\n\n右上角 macOS 风格卡片通知，屏幕底部还有一条 Dock 栏。\n支持微信、企业微信、飞书、钉钉、QQ。\n配置目录：" + Config.Dir,
+                    "冒泡 2.5.16\n\n右上角 macOS 风格卡片通知，屏幕底部还有一条 Dock 栏。\n支持微信、企业微信、飞书、钉钉、QQ。\n配置目录：" + Config.Dir,
                     "冒泡", MessageBoxButtons.OK, MessageBoxIcon.Information);
             });
             menu.Items.Add("退出", null, delegate
