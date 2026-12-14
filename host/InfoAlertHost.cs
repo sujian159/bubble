@@ -1013,40 +1013,71 @@ namespace InfoAlert
         }
 
         // 设置齿轮：8 个齿 + 圆环 + 中心孔，自己画，不依赖系统图标
+// 设置齿轮：银灰圆角底 + 白色齿轮，跟开始/文件夹那几个系统项一个风格
         private static Bitmap GearGlyph(int size)
         {
             Bitmap b = new Bitmap(size, size, PixelFormat.Format32bppPArgb);
             using (Graphics g = Graphics.FromImage(b))
             {
                 g.SmoothingMode = SmoothingMode.AntiAlias;
+                g.PixelOffsetMode = PixelOffsetMode.HighQuality;
                 g.Clear(Color.Transparent);
+
+                float pad = size * 0.012f;
+                RectangleF face = new RectangleF(pad, pad, size - pad * 2f, size - pad * 2f);
+                float rad = size * 0.225f;
+
+                // 底色：上浅下深的银灰，跟 macOS 设置那种金属感接近
+                using (GraphicsPath bgp = RoundF(face.X, face.Y, face.Width, face.Height, rad))
+                using (LinearGradientBrush bg = new LinearGradientBrush(face,
+                    Color.FromArgb(255, 170, 178, 191), Color.FromArgb(255, 108, 116, 132), LinearGradientMode.Vertical))
+                    g.FillPath(bg, bgp);
+
+                // 上半部一层白色高光，做出玻璃面
+                RectangleF glass = new RectangleF(face.X, face.Y, face.Width, face.Height * 0.55f);
+                using (GraphicsPath gp = RoundF(glass.X, glass.Y, glass.Width, glass.Height, rad))
+                using (LinearGradientBrush hl = new LinearGradientBrush(glass,
+                    Color.FromArgb(72, 255, 255, 255), Color.FromArgb(0, 255, 255, 255), LinearGradientMode.Vertical))
+                    g.FillPath(hl, gp);
+
+                // 齿轮：根圆多边形 + 正八齿，中心开孔（Alternate 填充自动扣掉圆心）
                 float cx = size / 2f, cy = size / 2f;
-                float rBody = size * 0.29f;
-                float rOut = size * 0.42f;
+                float rRoot = size * 0.238f;
+                float rOut = size * 0.338f;
+                float rHole = size * 0.093f;
                 int teeth = 8;
-                using (SolidBrush br = new SolidBrush(Color.FromArgb(255, 84, 94, 110)))
+                double step = Math.PI * 2 / teeth;
+                PointF[] pts = new PointF[teeth * 4];
+                for (int i = 0; i < teeth; i++)
                 {
-                    for (int i = 0; i < teeth; i++)
-                    {
-                        double a = Math.PI * 2 * i / teeth;
-                        float mid = (rBody + rOut) / 2f;
-                        float tx = (float)(cx + Math.Cos(a) * mid);
-                        float ty = (float)(cy + Math.Sin(a) * mid);
-                        float tw = size * 0.17f;
-                        using (GraphicsPath gp = RoundF(tx - tw / 2, ty - tw / 2, tw, tw, size * 0.035f))
-                            g.FillPath(br, gp);
-                    }
-                    using (GraphicsPath cp = new GraphicsPath())
-                    {
-                        cp.AddEllipse(cx - rBody, cy - rBody, rBody * 2, rBody * 2);
-                        g.FillPath(br, cp);
-                    }
+                    double a = step * i;
+                    pts[i * 4 + 0] = new PointF((float)(cx + Math.Cos(a - step * 0.50) * rRoot), (float)(cy + Math.Sin(a - step * 0.50) * rRoot));
+                    pts[i * 4 + 1] = new PointF((float)(cx + Math.Cos(a - step * 0.155) * rOut), (float)(cy + Math.Sin(a - step * 0.155) * rOut));
+                    pts[i * 4 + 2] = new PointF((float)(cx + Math.Cos(a + step * 0.155) * rOut), (float)(cy + Math.Sin(a + step * 0.155) * rOut));
+                    pts[i * 4 + 3] = new PointF((float)(cx + Math.Cos(a + step * 0.50) * rRoot), (float)(cy + Math.Sin(a + step * 0.50) * rRoot));
                 }
-                float hole = size * 0.115f;
-                g.CompositingMode = CompositingMode.SourceCopy;
-                using (SolidBrush clear = new SolidBrush(Color.Transparent))
-                    g.FillEllipse(clear, cx - hole, cy - hole, hole * 2, hole * 2);
-                g.CompositingMode = CompositingMode.SourceOver;
+                using (GraphicsPath gear = new GraphicsPath())
+                {
+                    gear.FillMode = FillMode.Alternate;
+                    gear.AddPolygon(pts);
+                    gear.AddEllipse(cx - rHole, cy - rHole, rHole * 2f, rHole * 2f);
+                    // 落一点柔和阴影，齿轮不至于贴死在底上
+                    using (GraphicsPath sh = (GraphicsPath)gear.Clone())
+                    using (Matrix m = new Matrix())
+                    {
+                        m.Translate(0, size * 0.012f);
+                        sh.Transform(m);
+                        using (SolidBrush sb = new SolidBrush(Color.FromArgb(58, 96, 106, 124)))
+                            g.FillPath(sb, sh);
+                    }
+                    using (SolidBrush gb = new SolidBrush(Color.FromArgb(255, 252, 253, 255)))
+                        g.FillPath(gb, gear);
+                }
+
+                // 外沿压一圈很淡的描边，避免在浅色壁纸上边角糊掉
+                using (GraphicsPath ep = RoundF(face.X + 0.5f, face.Y + 0.5f, face.Width - 1f, face.Height - 1f, rad))
+                using (Pen p = new Pen(Color.FromArgb(38, 72, 82, 100), Math.Max(1f, size * 0.008f)))
+                    g.DrawPath(p, ep);
             }
             return b;
         }
@@ -5122,7 +5153,7 @@ while ($true) {
             }
 
             Label ver = new Label();
-            ver.Text = "v2.5.11";
+            ver.Text = "v2.5.13";
             ver.Font = new Font("Microsoft YaHei UI", 7.5f);
             ver.ForeColor = Color.FromArgb(165, 165, 172);
             ver.Bounds = new Rectangle(16, 572, 100, 16);
@@ -5264,7 +5295,7 @@ while ($true) {
             Panel p = NewPage("关于");
 
             Card card = NewCard(p, 54, 186);
-            card.Controls.Add(RowTitle("冒泡 2.5.11", 18, 16));
+            card.Controls.Add(RowTitle("冒泡 2.5.13", 18, 16));
 
             Label d = RowDesc("微信、企业微信、飞书、钉钉、QQ 来消息时，右上角弹一张卡，点一下就把窗口叫出来；屏幕底部还有一条 Dock 栏，列着正在运行的这几家，点图标一样能唤起。（本APP借鉴了岛仔，纯自己做的玩的，不喜勿喷，谢谢！！！）", 18, 42);
             d.Width = 420;
@@ -6257,10 +6288,10 @@ while ($true) {
             });
             menu.Items.Add("清空历史", null, delegate { Post(delegate { Store.Clear(); }); });
             menu.Items.Add(new ToolStripSeparator());
-            menu.Items.Add("关于 冒泡 2.5.11", null, delegate
+            menu.Items.Add("关于 冒泡 2.5.13", null, delegate
             {
                 MessageBox.Show(
-                    "冒泡 2.5.11\n\n右上角 macOS 风格卡片通知，屏幕底部还有一条 Dock 栏。\n支持微信、企业微信、飞书、钉钉、QQ。\n配置目录：" + Config.Dir,
+                    "冒泡 2.5.13\n\n右上角 macOS 风格卡片通知，屏幕底部还有一条 Dock 栏。\n支持微信、企业微信、飞书、钉钉、QQ。\n配置目录：" + Config.Dir,
                     "冒泡", MessageBoxButtons.OK, MessageBoxIcon.Information);
             });
             menu.Items.Add("退出", null, delegate
