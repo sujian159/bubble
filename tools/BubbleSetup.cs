@@ -147,7 +147,7 @@ namespace BubbleSetup
 
         public SetupForm()
         {
-            Text = "冒泡 Bubble 2.5.14 安装程序";
+            Text = "冒泡 Bubble 2.5.15 安装程序";
             FormBorderStyle = FormBorderStyle.FixedSingle;
             MaximizeBox = false;
             StartPosition = FormStartPosition.CenterScreen;
@@ -198,7 +198,7 @@ namespace BubbleSetup
 
             // 本次更新说明：装/卸载窗口里直接写清楚这一版新增了什么
             Label lbUpdTitle = new Label();
-            lbUpdTitle.Text = "本次更新 2.5.14";
+            lbUpdTitle.Text = "本次更新 2.5.15";
             lbUpdTitle.Font = new Font("Microsoft YaHei UI", 9f, FontStyle.Bold);
             lbUpdTitle.ForeColor = TxMain;
             lbUpdTitle.Bounds = new Rectangle(20, 196, 460, 20);
@@ -206,6 +206,7 @@ namespace BubbleSetup
 
             string[] notes = new string[]
             {
+                "· 修掉「从 Dock 点开某些客户端，画面一直卡着、点不动」：这类程序进程里挂着好几个隐藏窗口，Dock 以前拿到的是 1440x646 的空壳，现在按面积挑真正的主窗口",
                 "· 百度网盘会在 Dock 上排两个一样的蓝云图标：主程序 BaiduNetdisk.exe 和它自带的 BaiduNetdiskUnite.exe，图标是同一张、分在两个目录，现在合成一个",
                 "· 底部「设置」按钮换成银灰圆角底盘 + 白色齿轮的新图标，不再是那颗暗灰色裸齿轮，跟开始、文件夹几个风格统一",
                 "· 腾讯手游助手跑游戏时，主程序和游戏窗口是两个 exe、图标却是同一张，Dock 上以前会冒出两个一样的图标，现在合成一个",
@@ -215,7 +216,7 @@ namespace BubbleSetup
                 "· 商店应用的图标改用包里自带的那张高清图，不再是白方块",
                 "· 窗口最小化、收进托盘时图标留在 Dock 上（不再亮白点），只有应用真退出才消失",
                 "· Chrome、Edge 这类 Electron 程序收在托盘时，点 Dock 直接就把窗口显示出来，不用再等托盘、也不用重新启动",
-                "· 修掉 Dock 上同一个应用出现两个图标（豆包这类启动器和进程不在同一目录的软件）",
+                "· 修掉 Dock 上同一个应用出现两个图标（启动器和真正进程不在同一目录的软件）",
                 "· 修掉「微信已登录、点 Dock 却弹登录窗」：改成按进程在不在判断，不再重复启动",
                 "· 修掉 Dock 毛玻璃里一直糊着「之前那张背景」的问题：切了窗口、换了桌面会跟着重抓",
                 "· 安装程序本身修好了：更新说明改成可滚动、自动换行，按钮不再被文字压住",

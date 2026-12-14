@@ -1800,7 +1800,7 @@ public static void Activate(AlertItem item, IntPtr hwnd, string exe)
                             return;
                         }
 
-                        // Electron / CEF / Tauri 系的程序（豆包、Chrome、Edge、VS Code、Clash 这些都是）
+                        // Electron / CEF / Tauri 系的程序（浏览器、编辑器和各类桌面客户端都是）
                         // 收在托盘时把窗口直接显示出来没有任何副作用，不像 Qt 那样会假死，
                         // 所以先走这条最快的路，别去点托盘慢慢等。
                         // Tauri 用的是 WebView2，窗口类名是 "Tauri Window"，跟 Electron 一样可以直接显示。
@@ -2598,15 +2598,33 @@ public static void Activate(AlertItem item, IntPtr hwnd, string exe)
                     // 资源管理器是壳，但它的文件窗口在任务栏上是正常图标，放行
                     if (IsShellProcess(exe) && cls != "CabinetWClass" && cls != "ExploreWClass") return true;
 
-                    string key = exe.ToLowerInvariant();
+string key = exe.ToLowerInvariant();
+                    // 同一个进程往往挂着好几个窗口：以某个 Chromium 客户端为例，就有 1241x784 的主窗口、520x720 的侧栏、
+                    // 1440x646 的界面壳。以前是谁先枚举到谁算，Dock 拿到的是空壳句柄，点一下把它 show 出来，
+                    // 看到的就是一块不响应、一直卡着的白板。改成按面积取最大的那个（也就是主窗口）。
+                    long area = (long)(rc.Right - rc.Left) * (rc.Bottom - rc.Top);
                     if (!vis)
                     {
                         // 收起来/最小化的窗口：记个句柄备用（点击时拿它把窗口显示出来），
                         // 不算"露着窗口"，所以不给白点
                         if (!shadowSeen.Contains(key)) { shadowSeen.Add(key); shadowOf[key] = h; }
+                        else
+                        {
+                            Native.RECT o1;
+                            long a1 = 0;
+                            if (Native.GetWindowRect(shadowOf[key], out o1)) a1 = (long)(o1.Right - o1.Left) * (o1.Bottom - o1.Top);
+                            if (area > a1) shadowOf[key] = h;
+                        }
                         return true;
                     }
-                    if (hwndOf.ContainsKey(key)) return true;
+                    if (hwndOf.ContainsKey(key))
+                    {
+                        Native.RECT o2;
+                        long a2 = 0;
+                        if (Native.GetWindowRect(hwndOf[key], out o2)) a2 = (long)(o2.Right - o2.Left) * (o2.Bottom - o2.Top);
+                        if (area > a2) hwndOf[key] = h;
+                        return true;
+                    }
                     hwndOf[key] = h;
                     if (present.Add(key)) { exeOf[key] = exe; foundOrder.Add(key); }
                     return true;
@@ -2712,9 +2730,9 @@ public static void Activate(AlertItem item, IntPtr hwnd, string exe)
                         && !string.Equals(best, key, StringComparison.OrdinalIgnoreCase)) { seen.Add(key); continue; }
                 }
 
-                // 同一个应用换个目录就别再加一个：豆包固定的启动器是
+                // 同一个应用换个目录就别再加一个：有些软件固定的启动器是
                 // Application\Doubao.exe，真正跑的进程在 Application\app\Doubao.exe，
-                // 只比完整路径会当成两个应用，Dock 上就冒出两个豆包图标。
+                // 只比完整路径会当成两个应用，Dock 上就冒出两个一样的图标。
                 // 这里改成比 exe 文件名（Dock 上显示的名字本来也是它）。
                 string fname = "";
                 try { fname = Path.GetFileName(exe) ?? ""; } catch { }
@@ -3641,6 +3659,20 @@ public static void Activate(AlertItem item, IntPtr hwnd, string exe)
                 return;
             }
             // 自动跟来的应用：直接把它自己的窗口抬到前面，别绕去点右下角托盘
+            IntPtr mainWin = FindAppMainWindow(en.Exe);
+            if (en.Auto && mainWin != IntPtr.Zero)
+            {
+                try
+                {
+                    Native.AllowSetForegroundWindow(-1);
+                    if (Native.IsIconic(mainWin)) Native.ShowWindowAsync(mainWin, 9);
+                    if (!Native.IsWindowVisible(mainWin)) { Native.ShowWindowAsync(mainWin, 9); Native.ShowWindowAsync(mainWin, 5); Thread.Sleep(60); }
+                    Native.SetForegroundWindow(mainWin);
+                    Log.Write("Dock 唤起（主窗口）：" + en.Meta.Name);
+                    return;
+                }
+                catch (Exception ex) { Log.Write("Dock 唤起主窗口失败：" + ex.Message); }
+            }
             if (en.Auto && en.Hwnd != IntPtr.Zero && Native.IsWindow(en.Hwnd))
             {
                 try
@@ -3679,9 +3711,56 @@ public static void Activate(AlertItem item, IntPtr hwnd, string exe)
             item.Body = "";
             item.Count = 1;
             item.At = Clock.Ms;
-            ToastManager.Activate(item, en.Hwnd, en.Exe);
+            // 这类程序有一堆隐藏的辅助窗口（侧栏 520x720、界面壳 1440x646），
+            // 万一 en.Hwnd 指的是它们，show 出来就是一块不响应的白板，所以优先用按 exe 找到的主窗口
+            ToastManager.Activate(item, mainWin != IntPtr.Zero ? mainWin : en.Hwnd, en.Exe);
         }
 
+// 找这家应用真正的主窗口：Electron 程序除了主窗口，还常备着一堆隐藏的
+        // 辅助窗口（520x720 的侧栏、1440x646 的界面壳），尺寸都不小，轮到谁当 Hwnd 全看
+        // 枚举顺序。点 Dock 一旦把那种没初始化完的窗口 show 出来，看到的就是一直卡住的白板。
+        // 所以唤起前按 exe 名重新找一遍：有标题、尺寸像正常窗口、面积最大的那个。
+        private static IntPtr FindAppMainWindow(string exe)
+        {
+            IntPtr best = IntPtr.Zero;
+            if (string.IsNullOrEmpty(exe)) return best;
+            string want = "";
+            try { want = Path.GetFileNameWithoutExtension(exe) ?? ""; } catch { }
+            if (want.Length == 0) return best;
+            HashSet<uint> pids = new HashSet<uint>();
+            try
+            {
+                Process[] ps = Process.GetProcessesByName(want);
+                for (int i = 0; i < ps.Length; i++) { pids.Add((uint)ps[i].Id); try { ps[i].Dispose(); } catch { } }
+            }
+            catch { }
+            if (pids.Count == 0) return best;
+            long bestArea = 0;
+            try
+            {
+                Native.EnumWindows(delegate(IntPtr h, IntPtr l)
+                {
+                    uint pid;
+                    Native.GetWindowThreadProcessId(h, out pid);
+                    if (!pids.Contains(pid)) return true;
+                    int ex = Native.GetWindowLong(h, -20);
+                    if ((ex & 0x00000080) != 0) return true;           // WS_EX_TOOLWINDOW：工具条，不是窗口
+                    StringBuilder sbT = new StringBuilder(512);
+                    Native.GetWindowText(h, sbT, sbT.Capacity);
+                    string title = sbT.ToString();
+                    if (string.IsNullOrEmpty(title)) return true;
+                    Native.RECT r;
+                    if (!Native.GetWindowRect(h, out r)) return true;
+                    int w = r.Right - r.Left, hh = r.Bottom - r.Top;
+                    if (w < 240 || hh < 160) return true;
+                    long area = (long)w * hh;
+                    if (area > bestArea) { bestArea = area; best = h; }
+                    return true;
+                }, IntPtr.Zero);
+            }
+            catch { }
+            return best;
+        }
         // 开始 / 此电脑 / 回收站：点一下开，开着再点一下收起
         private void ActivateSpecial(DockEntry en)
         {
@@ -5216,7 +5295,7 @@ while ($true) {
             }
 
             Label ver = new Label();
-            ver.Text = "v2.5.14";
+            ver.Text = "v2.5.15";
             ver.Font = new Font("Microsoft YaHei UI", 7.5f);
             ver.ForeColor = Color.FromArgb(165, 165, 172);
             ver.Bounds = new Rectangle(16, 572, 100, 16);
@@ -5358,7 +5437,7 @@ while ($true) {
             Panel p = NewPage("关于");
 
             Card card = NewCard(p, 54, 186);
-            card.Controls.Add(RowTitle("冒泡 2.5.14", 18, 16));
+            card.Controls.Add(RowTitle("冒泡 2.5.15", 18, 16));
 
             Label d = RowDesc("微信、企业微信、飞书、钉钉、QQ 来消息时，右上角弹一张卡，点一下就把窗口叫出来；屏幕底部还有一条 Dock 栏，列着正在运行的这几家，点图标一样能唤起。（本APP借鉴了岛仔，纯自己做的玩的，不喜勿喷，谢谢！！！）", 18, 42);
             d.Width = 420;
@@ -6351,10 +6430,10 @@ while ($true) {
             });
             menu.Items.Add("清空历史", null, delegate { Post(delegate { Store.Clear(); }); });
             menu.Items.Add(new ToolStripSeparator());
-            menu.Items.Add("关于 冒泡 2.5.14", null, delegate
+            menu.Items.Add("关于 冒泡 2.5.15", null, delegate
             {
                 MessageBox.Show(
-                    "冒泡 2.5.14\n\n右上角 macOS 风格卡片通知，屏幕底部还有一条 Dock 栏。\n支持微信、企业微信、飞书、钉钉、QQ。\n配置目录：" + Config.Dir,
+                    "冒泡 2.5.15\n\n右上角 macOS 风格卡片通知，屏幕底部还有一条 Dock 栏。\n支持微信、企业微信、飞书、钉钉、QQ。\n配置目录：" + Config.Dir,
                     "冒泡", MessageBoxButtons.OK, MessageBoxIcon.Information);
             });
             menu.Items.Add("退出", null, delegate
