@@ -2638,6 +2638,56 @@ public static void Activate(AlertItem item, IntPtr hwnd, string exe)
                 // 一组里优先留「正在显示窗口」的那个；都显示就留后出现的（那是真正在跑的游戏窗口）
                 if (present.Contains(gk) || !present.Contains(cur)) groupBest[group] = gk;
             }
+            // 有些软件把主程序和内置浏览器/服务拆在两个目录，图标却是同一张
+            // （百度网盘：BaiduNetdisk.exe 在 BaiduNetdisk\，BaiduNetdiskUnite.exe 在
+            //  BaiduNetdisk\module\BrowserEngine\，图标都是那片蓝云），只按「目录 + 图标」
+            // 分组分不开，Dock 上就排了两个一样的。这里再做一轮：图标完全相同 + exe 名字互为
+            // 前缀（BaiduNetdisk 是 BaiduNetdiskUnite 的前缀），就当同一个程序合掉。
+            try
+            {
+                List<string> reps = new List<string>(groupBest.Values);
+                Dictionary<int, List<string>> byHash = new Dictionary<int, List<string>>();
+                Dictionary<string, string> redirect = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+                for (int i = 0; i < reps.Count; i++)
+                {
+                    string gk = reps[i];
+                    string gexe;
+                    if (!autoExePath.TryGetValue(gk, out gexe) || string.IsNullOrEmpty(gexe)) continue;
+                    int hh = IconPixelHash(gexe);
+                    string nm = "";
+                    try { nm = Path.GetFileNameWithoutExtension(gexe) ?? ""; } catch { }
+                    if (nm.Length < 4) continue;
+                    List<string> bucket;
+                    if (!byHash.TryGetValue(hh, out bucket)) { bucket = new List<string>(); byHash[hh] = bucket; }
+                    string merged = null;
+                    for (int j = 0; j < bucket.Count; j++)
+                    {
+                        string oexe;
+                        if (!autoExePath.TryGetValue(bucket[j], out oexe) || string.IsNullOrEmpty(oexe)) continue;
+                        string on = "";
+                        try { on = Path.GetFileNameWithoutExtension(oexe) ?? ""; } catch { }
+                        if (SameFamily(nm, on)) { merged = bucket[j]; break; }
+                    }
+                    if (merged == null) { bucket.Add(gk); continue; }
+                    // 跟第一轮一个道理：能唤醒窗口的那个才是该留下的
+                    if (present.Contains(gk) || !present.Contains(merged))
+                    {
+                        bucket[bucket.IndexOf(merged)] = gk;
+                        redirect[merged] = gk;
+                    }
+                    else redirect[gk] = merged;
+                }
+                if (redirect.Count > 0)
+                {
+                    List<string> ks = new List<string>(groupBest.Keys);
+                    for (int i = 0; i < ks.Count; i++)
+                    {
+                        string target;
+                        if (redirect.TryGetValue(groupBest[ks[i]], out target)) groupBest[ks[i]] = target;
+                    }
+                }
+            }
+            catch { }
 
             // 要不要留在 Dock 上看的是「进程还在不在」，不看窗口：
             // 窗口收起（最小化、点叉收进托盘）都还算连着，只有 App 真退出才消失
@@ -2745,6 +2795,19 @@ public static void Activate(AlertItem item, IntPtr hwnd, string exe)
             if (iconHashCache.Count > 400) iconHashCache.Clear();
             iconHashCache[exe ?? ""] = h;
             return h;
+        }
+
+// 两个 exe 是不是同一款软件拆出来的：名字互为前缀（忽略大小写），短的那个至少 4 个字符
+        // 防止 QQ 和 QQMusic 这种只是撞了名字开头、其实是两个产品的被误合
+        private static bool SameFamily(string a, string b)
+        {
+            if (string.IsNullOrEmpty(a) || string.IsNullOrEmpty(b)) return false;
+            string x = a.ToLowerInvariant(), y = b.ToLowerInvariant();
+            if (x == y) return true;
+            string sh = x.Length < y.Length ? x : y;
+            string lo = x.Length < y.Length ? y : x;
+            if (sh.Length < 4) return false;
+            return lo.StartsWith(sh, StringComparison.Ordinal);
         }
 
         private static string GroupKeyOf(string exe)
@@ -5153,7 +5216,7 @@ while ($true) {
             }
 
             Label ver = new Label();
-            ver.Text = "v2.5.13";
+            ver.Text = "v2.5.14";
             ver.Font = new Font("Microsoft YaHei UI", 7.5f);
             ver.ForeColor = Color.FromArgb(165, 165, 172);
             ver.Bounds = new Rectangle(16, 572, 100, 16);
@@ -5295,7 +5358,7 @@ while ($true) {
             Panel p = NewPage("关于");
 
             Card card = NewCard(p, 54, 186);
-            card.Controls.Add(RowTitle("冒泡 2.5.13", 18, 16));
+            card.Controls.Add(RowTitle("冒泡 2.5.14", 18, 16));
 
             Label d = RowDesc("微信、企业微信、飞书、钉钉、QQ 来消息时，右上角弹一张卡，点一下就把窗口叫出来；屏幕底部还有一条 Dock 栏，列着正在运行的这几家，点图标一样能唤起。（本APP借鉴了岛仔，纯自己做的玩的，不喜勿喷，谢谢！！！）", 18, 42);
             d.Width = 420;
@@ -6288,10 +6351,10 @@ while ($true) {
             });
             menu.Items.Add("清空历史", null, delegate { Post(delegate { Store.Clear(); }); });
             menu.Items.Add(new ToolStripSeparator());
-            menu.Items.Add("关于 冒泡 2.5.13", null, delegate
+            menu.Items.Add("关于 冒泡 2.5.14", null, delegate
             {
                 MessageBox.Show(
-                    "冒泡 2.5.13\n\n右上角 macOS 风格卡片通知，屏幕底部还有一条 Dock 栏。\n支持微信、企业微信、飞书、钉钉、QQ。\n配置目录：" + Config.Dir,
+                    "冒泡 2.5.14\n\n右上角 macOS 风格卡片通知，屏幕底部还有一条 Dock 栏。\n支持微信、企业微信、飞书、钉钉、QQ。\n配置目录：" + Config.Dir,
                     "冒泡", MessageBoxButtons.OK, MessageBoxIcon.Information);
             });
             menu.Items.Add("退出", null, delegate
